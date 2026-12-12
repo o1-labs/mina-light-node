@@ -32,6 +32,9 @@ OOM/abort the process before any data arrived.
 oversized prefixes return an error instead of allocating. Covered by
 `oversized_frame_is_rejected_not_allocated` (a mock stream feeding `u64::MAX`).
 
+*Since:* the RPC client is no longer a copy in this repo. `mina-relay` re-exports the
+one in `mina-verify-capture`, and the cap and its test moved there with it.
+
 ### S2 — Verify-worker panic is silent. FIXED (in `mina-light-node-server`)
 If the verifier can't be built (unsupported network, VK load failure), the worker
 thread would panic and die, the channel receiver drop, and the gossip loop's

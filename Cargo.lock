@@ -3011,6 +3011,7 @@ dependencies = [
  "libp2p",
  "log",
  "mina-p2p-messages",
+ "mina-verify-capture",
  "pin-project-lite",
  "tokio",
  "void",
@@ -3094,7 +3095,7 @@ dependencies = [
 [[package]]
 name = "mina-verify"
 version = "0.0.1"
-source = "git+https://github.com/MinaProtocol/mina-verify?rev=62ac147d2c5acded817b8322d8c67911068c41da#62ac147d2c5acded817b8322d8c67911068c41da"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=7128bcba631ef7f8c5b2aabefda0f5077ce3afc3#7128bcba631ef7f8c5b2aabefda0f5077ce3afc3"
 dependencies = [
  "ark-ec",
  "ark-ff",
@@ -3113,6 +3114,23 @@ dependencies = [
  "poseidon",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mina-verify-capture"
+version = "0.0.1"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=7128bcba631ef7f8c5b2aabefda0f5077ce3afc3#7128bcba631ef7f8c5b2aabefda0f5077ce3afc3"
+dependencies = [
+ "binprot",
+ "blake2",
+ "env_logger",
+ "hex",
+ "libp2p",
+ "log",
+ "mina-p2p-messages",
+ "pin-project-lite",
+ "tokio",
+ "void",
 ]
 
 [[package]]

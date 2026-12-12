@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use mina_relay::rpc_net::{fetch_best_tip, fetch_sync_ledger_answers};
 use mina_relay::{network_seeds, subscribe_blocks};
+use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
     block_from_gossip_payload, staking_epoch_ledger_hash, sync_ledger_queries,
     verify_account_at_root, Verifier, LEDGER_DEPTH,
@@ -59,17 +60,17 @@ async fn devnet_tip_verifies_end_to_end() {
 async fn devnet_account0_balance_is_proof_backed() {
     let (chain_id, peers) = network_seeds("devnet").expect("devnet seeds");
 
-    let block = fetch_best_tip(chain_id, peers, Duration::from_secs(120))
+    let tip = fetch_best_tip(chain_id, peers, Duration::from_secs(120))
         .await
         .expect("fetch best tip");
     assert!(
-        Verifier::devnet().verify_block(&block),
+        Verifier::devnet().verify_header(&tip),
         "tip proof must verify before reading against it",
     );
-    let root = staking_epoch_ledger_hash(&block);
+    let root = staking_epoch_ledger_hash(&tip);
 
     let queries = sync_ledger_queries(0, LEDGER_DEPTH);
-    let answers = fetch_sync_ledger_answers(
+    let answers = fetch_sync_ledger_answers::<AnswerSyncLedgerQueryV5, _, _>(
         chain_id,
         peers,
         root.clone(),

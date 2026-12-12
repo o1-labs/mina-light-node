@@ -43,16 +43,17 @@ use axum::{Json, Router};
 use mina_light_node::{index_map, sweep_index_map};
 use mina_p2p_messages::binprot::BinProtRead;
 use mina_p2p_messages::v2::{
-    LedgerHash, MinaBaseSignedCommandPayloadBodyStableV2, MinaBaseStakeDelegationStableV2,
+    MinaBaseSignedCommandPayloadBodyStableV2, MinaBaseStakeDelegationStableV2,
     MinaBaseUserCommandStableV2,
 };
 use mina_relay::broadcast::broadcast_tx;
 use mina_relay::mempool::MempoolView;
 use mina_relay::{network_seeds, rpc_net, subscribe_gossip, Multiaddr, PeerId};
+use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
-    block_from_gossip_payload, header_from_precomputed, sync_ledger_queries,
-    verify_account_at_root, BlockHeader, ChainMonitor, Ingest, Verifier, VerifierError,
-    LEDGER_DEPTH,
+    block_from_gossip_payload, header_from_precomputed, staking_epoch_ledger_hash,
+    sync_ledger_queries, verify_account_at_root, BlockHeader, ChainMonitor, Ingest, Verifier,
+    VerifierError, LEDGER_DEPTH,
 };
 use serde::{Deserialize, Serialize};
 
@@ -66,20 +67,6 @@ struct TipInfo {
     header: BlockHeader,
     height: u32,
     state_hash: String,
-}
-
-/// The **staking epoch** ledger root from a verified header's consensus state — the
-/// header-based twin of [`mina_verify::staking_epoch_ledger_hash`] (which needs a full
-/// block). Proven field; the ledger live peers actually serve over the sync-ledger RPC.
-fn staking_epoch_ledger_hash_h(header: &BlockHeader) -> LedgerHash {
-    header
-        .protocol_state
-        .body
-        .consensus_state
-        .staking_epoch_data
-        .ledger
-        .hash
-        .clone()
 }
 
 /// A `addr-hash → leaf-index` map (keyed by [`index_map::addr_key`]). Mina indices are
@@ -586,7 +573,7 @@ async fn main() {
             loop {
                 let tip = state.tip.read().unwrap().clone();
                 if let Some(tip) = tip {
-                    let root = staking_epoch_ledger_hash_h(&tip.header);
+                    let root = staking_epoch_ledger_hash(&tip.header);
                     let covered = state
                         .index
                         .read()
@@ -682,7 +669,7 @@ async fn tip(State(state): State<Arc<AppState>>) -> Result<Json<TipResponse>, Ap
         network: state.network.clone(),
         height: tip.height,
         state_hash: tip.state_hash,
-        staking_epoch_ledger_hash: staking_epoch_ledger_hash_h(&tip.header).to_string(),
+        staking_epoch_ledger_hash: staking_epoch_ledger_hash(&tip.header).to_string(),
         seconds_since_verified: f.seconds_since_verified,
         fresh: f.is_fresh,
     }))
@@ -753,7 +740,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
         epoch: cs.epoch_count.as_u32(),
         global_slot: cs.global_slot_since_genesis.as_u32(),
         min_window_density: cs.min_window_density.as_u32(),
-        staking_epoch_ledger_hash: staking_epoch_ledger_hash_h(&tip.header).to_string(),
+        staking_epoch_ledger_hash: staking_epoch_ledger_hash(&tip.header).to_string(),
         peers: state.peer_count.load(Ordering::Relaxed),
         verified: state.verified.load(Ordering::Relaxed),
         rejected: state.rejected.load(Ordering::Relaxed),
@@ -926,7 +913,7 @@ async fn account(
         .unwrap()
         .clone()
         .ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "no verified tip yet"))?;
-    let root = staking_epoch_ledger_hash_h(&tip.header);
+    let root = staking_epoch_ledger_hash(&tip.header);
 
     // Resolve the leaf index: an explicit hint, else from the swept pubkey→index map
     // (monotonic across epochs, so no epoch-root check is needed).
@@ -954,7 +941,7 @@ async fn account(
 
     // UNTRUSTED fetch: walk the sync-ledger for the account + Merkle path.
     let queries = sync_ledger_queries(index, LEDGER_DEPTH);
-    let answers = rpc_net::fetch_sync_ledger_answers(
+    let answers = rpc_net::fetch_sync_ledger_answers::<AnswerSyncLedgerQueryV5, _, _>(
         state.chain_id,
         state.peers,
         root.clone(),

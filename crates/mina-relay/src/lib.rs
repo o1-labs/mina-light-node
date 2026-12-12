@@ -41,40 +41,33 @@ fn peer_id_of(addr: &Multiaddr) -> Option<PeerId> {
     })
 }
 
-/// Live devnet chain id (matches `daemonStatus.chainId`).
+/// Live devnet chain id, post-Mesa (matches `daemonStatus.chainId`).
 pub const DEVNET_CHAIN_ID: &str =
-    "29936104443aaf264a7f0192ac64b1c7173198c1ed404c1bcff5e562e05eb7f6";
+    "ebfce0d570bc22eb041e1a7b0a46bbc3ed5d0a1030ef2ab5e36eef908b93eba8";
 
-/// Devnet seed peers.
+/// Devnet seed peers (`bootnodes.minaprotocol.com/networks/devnet.txt`).
 pub const DEVNET_PEERS: &[&str] = &[
     "/dns4/seed-1.devnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWAdgYL6hv18M3iDBdaK1dRygPivSfAfBNDzie6YqydVbs",
-    "/dns4/seed-2.devnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWLjs54xHzVmMmGYb7W5RVibqbwD1co7M2ZMfPgPm7iAag",
-    "/dns4/seed-3.devnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWEiGVAFC7curXWXiGZyMWnZK9h8BKr88U8D5PKV3dXciv",
-    "/ip4/65.108.123.234/tcp/8302/p2p/12D3KooWSfbf7roLyxHVQrCX5XcjAk5f8HeHPNBwsUDCojzcox81",
-    "/ip4/65.109.147.145/tcp/8302/p2p/12D3KooWKuCvno5wq5mKorTgjjiubuCUTRTanbc3eBVejGiUw3st",
-    "/ip4/65.109.29.163/tcp/8302/p2p/12D3KooWSwetAL9qf3vGYHPa8zPV984YurcMA88815DwDdXaBgZt",
-    "/ip4/65.108.37.166/tcp/32107/p2p/12D3KooWBzwA4uRgwbmjX7LAsp9nMacW8xPqJejbmw1W96nXX1Ra",
-    "/ip4/135.181.19.59/tcp/32009/p2p/12D3KooWPtxgAhUNd5MD4q6625tA1BGZ21eSNhXtFkFHscHKLdXV",
-    "/ip4/37.27.118.240/tcp/32010/p2p/12D3KooWSFgucvvf5fwwHD4ziApbtqZGWtbb5B9btmvsjghQt9Jk",
-    "/ip4/103.50.33.192/tcp/8302/p2p/12D3KooWK8CL1rzFQVqTPPU28oRb2aWGfp3gUdLxht1um79Sdssn",
-    "/ip4/135.181.117.217/tcp/8302/p2p/12D3KooWL1kJuFjZT3HpRvUtF5AACgsC76YA7GxiW636cY5o7UBk",
+    "/dns4/seed-2.devnet.gcp.o1test.net/tcp/32012/p2p/12D3KooWLjs54xHzVmMmGYb7W5RVibqbwD1co7M2ZMfPgPm7iAag",
+    "/dns4/seed-3.devnet.gcp.o1test.net/tcp/32013/p2p/12D3KooWEiGVAFC7curXWXiGZyMWnZK9h8BKr88U8D5PKV3dXciv",
 ];
 
-/// Live mainnet chain id.
+/// Live mainnet chain id, post-Mesa (matches `daemonStatus.chainId`).
 pub const MAINNET_CHAIN_ID: &str =
-    "a7351abc7ddf2ea92d1b38cc8e636c271c1dfd2c081c637f62ebc2af34eb7cc1";
+    "0718f61ab88f9d0fa643ff4dc3a3d5998dd6d51a6008b2b0339b0dbb26133886";
 
-/// Mainnet seed peers.
+/// Mainnet seed peers (`bootnodes.minaprotocol.com/networks/mainnet.txt`).
 pub const MAINNET_PEERS: &[&str] = &[
-    "/dns4/seed-1.mainnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWCa1d7G3SkRxy846qTvdAFX69NnoYZ32orWVLqJcDVGHW",
-    "/dns4/seed-2.mainnet.gcp.o1test.net/tcp/32002/p2p/12D3KooWK4NfthViCTyLgVQa1WvqDC1NccVxGruCXCZUt3GqvFvn",
-    "/dns4/seed-3.mainnet.gcp.o1test.net/tcp/32003/p2p/12D3KooWNofeYVAJXA3WGg2qCDhs3GEe71kTmKpFQXRbZmCz1Vr7",
-    "/dns4/seed-4.mainnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWEdBiTUQqxp3jeuWaZkwiSNcFxC6d6Tdq7u2Lf2ZD2Q6X",
-    "/dns4/seed-5.mainnet.gcp.o1test.net/tcp/32005/p2p/12D3KooWL1DJTigSwuKQRfQE3p7puFUqfbHjXbZJ9YBWtMNpr3GU",
-    "/dns4/seed-6.mainnet.gcp.o1test.net/tcp/32006/p2p/12D3KooWHGx4u32n42ub7dJNxAcAhwiA1WDq1Zsjn3k7RsS11pE8",
     "/dns4/mina-mainnet-seed.staketab.com/tcp/10003/p2p/12D3KooWSDTiXcdBVpN12ZqXJ49qCFp8zB1NnovuhZu6A28GLF1J",
-    "/dns4/production-mainnet-libp2p.minaprotocol.network/tcp/10000/p2p/12D3KooWPywsM191KGGNVGiNqN35nyyJg4W2BhhYukF6hP9YBR8q",
-    "/dns4/seed.minaexplorer.com/tcp/8302/p2p/12D3KooWR7coZtrMHvsgsfiWq2GESYypac3i29LFGp6EpbtjxBiJ",
+    "/dns4/mina-seed.bitcat.network/tcp/10001/p2p/12D3KooWQzozNTDKL7MqUh6Nh11GMA4pQhRCAsNTRWxCAzAi4VbE",
+    "/dns4/seed-1.mainnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWJPpzTxxYaWThidUPkGqyrD1E1kjx48pbqdnUbpQZFczy",
+    "/dns4/seed-2.mainnet.gcp.o1test.net/tcp/32002/p2p/12D3KooWSYD3dMCDvxD35N3tVBrFb1rqwCcDSJEdZyZSJbSNnjYo",
+    "/dns4/seed-3.mainnet.gcp.o1test.net/tcp/32003/p2p/12D3KooWC8gniu1zHQyhPUqVSXWBg12csjBnPPFK8cTfaF4aizh6",
+    "/dns4/seed-4.mainnet.gcp.o1test.net/tcp/10003/p2p/12D3KooWG3xHqa1J4spNkkDk4yS3VmUiCA2pxM4xHyEeKccNcGfK",
+    "/dns4/seed-5.mainnet.gcp.o1test.net/tcp/32005/p2p/12D3KooWDdefyGobrv78TM97KFKw8m21nzKtcFhBsEjLb9wxcAVC",
+    "/dns4/seed-6.mainnet.gcp.o1test.net/tcp/32006/p2p/12D3KooWSjWwzwQNQ9i7WKxE4NJfwCguNwhfJ7ec3YUx3FCtXkKa",
+    "/dns4/seed.minataur.net/tcp/8302/p2p/12D3KooWNyExDzG8T1BYXHpXQS66kaw3zi6qi5Pg9KD3GEyHW5FF",
+    "/dns4/seed.piconbello.com/tcp/10001/p2p/12D3KooWRFac2AztcTeen2DYNwnTrmVBvwNDsRiFpDVdTkwdFAHP",
 ];
 
 /// Live mesa-mut (hardfork upgrade) chain id. testnet-signed; pre-fork it tracks

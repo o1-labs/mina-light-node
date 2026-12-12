@@ -27,12 +27,12 @@ async fn main() {
         network_seeds(&network).unwrap_or_else(|| panic!("unknown MINA_NETWORK {network:?}"));
 
     eprintln!("[{network}] fetching + verifying tip…");
-    let block = fetch_best_tip(chain_id, peers, Duration::from_secs(120))
+    let tip = fetch_best_tip(chain_id, peers, Duration::from_secs(120))
         .await
         .expect("fetch best tip");
     let verifier = Verifier::for_network(&network).expect("verifier for network");
-    assert!(verifier.verify_block(&block), "tip proof did not verify");
-    let root = staking_epoch_ledger_hash(&block);
+    assert!(verifier.verify_header(&tip), "tip proof did not verify");
+    let root = staking_epoch_ledger_hash(&tip);
 
     eprintln!("[{network}] sweeping staking-epoch ledger {root} …");
     let (num, pairs) = sweep_index_map(chain_id, peers, root, 0)

@@ -4,8 +4,6 @@
 
 pub mod broadcast;
 pub mod mempool;
-pub mod rpc;
-pub mod rpc_net;
 mod transport;
 
 use std::ops::ControlFlow;
@@ -20,6 +18,11 @@ use transport::ed25519::{Keypair as EdKeypair, SecretKey};
 
 /// Peer identity + multiaddr (re-exported so consumers name them without a libp2p dep).
 pub use libp2p::{Multiaddr, PeerId};
+
+/// The Mina libp2p RPC client (`get_best_tip`, `answer_sync_ledger_query`). It lives in
+/// `mina-verify-capture`, which is as proof-systems-agnostic as this crate; re-exported
+/// so there is one copy of it.
+pub use mina_verify_capture::{rpc, rpc_net};
 
 /// Mina's DHT protocol — prefix `/coda` (the daemon sets `dht.ProtocolPrefix("/coda")`),
 /// so peers answer Kademlia queries on `/coda/kad/1.0.0`. Used to discover peers beyond

@@ -30,21 +30,25 @@ indexer's trust gate). This repo composes it; it does not own it.
 ## Status
 
 Devnet and mainnet are past the Mesa hardfork, and so is this node: it joins each
-network on its post-Mesa chain id and verifies blocks on the post-Mesa keys.
+network on its post-Mesa chain id, verifies blocks on the post-Mesa keys, and speaks the
+post-Mesa p2p RPCs (`get_best_tip` version 3, `answer_sync_ledger_query` version 5, the
+32-field account).
 
 | Works on post-Mesa devnet and mainnet | Does not work yet |
 |---|---|
-| Join the p2p network and discover peers | `GET /account` (fails closed with an error) |
-| Verify each gossiped block before adopting it as the tip | `mina-light-node-mapgen` (the baked `pubkey → index` map) |
-| `/tip`, `/status`, `/health`, `/ready`, `/metrics` | Fetching the best tip over RPC (`fetch_best_tip`) |
+| Join the p2p network and discover peers | Gossiped blocks that contain a zkApp command are skipped (see below) |
+| Verify each gossiped block before adopting it as the tip | |
+| `/tip`, `/status`, `/health`, `/ready`, `/metrics` | |
 | `/mempool` | |
+| `GET /account` by index and by public key, including zkApp accounts | |
+| `mina-light-node-mapgen` (the baked `pubkey → index` map) | |
+| Fetching the best tip over RPC (`fetch_best_tip`) | |
 
-Everything in the right-hand column goes through Mina's p2p RPCs. Mesa raised their
-versions (`get_best_tip` and `answer_sync_ledger_query`) and widened the account (32
-zkApp state fields instead of 8), and `mina-relay` still speaks the pre-Mesa versions,
-so a post-Mesa peer closes the stream. Account reads return once the RPC layer and
-the account decoding are ported; `mina-verify`'s `mesa` module already has the account
-model and its Merkle hashing.
+A gossiped block is decoded whole before it is verified, and `mina-p2p-messages` still
+has the pre-Mesa zkApp layout (8 state elements, where Mesa has 32). A block with a zkApp
+command therefore fails to decode and is dropped without being counted; the tip moves on
+with the next block that has none. The best-tip RPC does not have this problem: it reads
+only the header.
 
 `POST /submit` has not been tried on a post-Mesa network.
 

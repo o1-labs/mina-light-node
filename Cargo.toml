@@ -14,7 +14,10 @@ mina-relay = { path = "crates/mina-relay" }
 # Verifier — the trust gate. The Mesa line of MinaProtocol/mina-verify: proof-systems
 # ab84160 (kimchi 0.6.0, what post-Mesa blocks need) and the post-Mesa devnet/mainnet
 # verification keys. The num-bigint patches come transitively from its workspace.
-mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "62ac147d2c5acded817b8322d8c67911068c41da" }
+mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "7128bcba631ef7f8c5b2aabefda0f5077ce3afc3" }
+# The p2p RPC client mina-relay re-exports. Same repo and rev as mina-verify; it depends
+# on libp2p and the message types only.
+mina-verify-capture = { git = "https://github.com/MinaProtocol/mina-verify", rev = "7128bcba631ef7f8c5b2aabefda0f5077ce3afc3" }
 
 # Message types (proof-systems-agnostic subset used by mina-relay) — must be the same
 # mina-rust rev mina-verify builds on, so the graph unifies on one mina-p2p-messages.

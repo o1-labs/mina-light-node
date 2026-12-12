@@ -29,10 +29,24 @@ indexer's trust gate). This repo composes it; it does not own it.
 
 ## Status
 
-Scaffold. `mina-relay` carries the working gossip/RPC/broadcast primitives (moved
-from `mina-verify-capture`). The `mina-light-node` binary currently follows the
-gossip network and surfaces candidate tips; the verifier trust-gate, account reads,
-mempool tap, broadcast API, and liveness cross-check are TODOs (see `src/main.rs`).
+Devnet and mainnet are past the Mesa hardfork, and so is this node: it joins each
+network on its post-Mesa chain id and verifies blocks on the post-Mesa keys.
+
+| Works on post-Mesa devnet and mainnet | Does not work yet |
+|---|---|
+| Join the p2p network and discover peers | `GET /account` (fails closed with an error) |
+| Verify each gossiped block before adopting it as the tip | `mina-light-node-mapgen` (the baked `pubkey → index` map) |
+| `/tip`, `/status`, `/health`, `/ready`, `/metrics` | Fetching the best tip over RPC (`fetch_best_tip`) |
+| `/mempool` | |
+
+Everything in the right-hand column goes through Mina's p2p RPCs. Mesa raised their
+versions (`get_best_tip` and `answer_sync_ledger_query`) and widened the account (32
+zkApp state fields instead of 8), and `mina-relay` still speaks the pre-Mesa versions,
+so a post-Mesa peer closes the stream. Account reads return once the RPC layer and
+the account decoding are ported; `mina-verify`'s `mesa` module already has the account
+model and its Merkle hashing.
+
+`POST /submit` has not been tried on a post-Mesa network.
 
 ## Binaries
 

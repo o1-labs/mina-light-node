@@ -28,7 +28,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use mina_relay::{network_seeds, subscribe_blocks};
-use mina_verify::{block_from_gossip_payload, ChainMonitor, Ingest, Verifier};
+use mina_verify::{header_from_gossip_payload, ChainMonitor, Ingest, Verifier};
 
 #[tokio::main]
 async fn main() {
@@ -63,15 +63,15 @@ async fn main() {
         let (mut ingested, mut rejected) = (0u64, 0u64);
 
         while let Ok(payload) = rx.recv() {
-            let block = match block_from_gossip_payload(&payload) {
-                Ok(b) => b,
+            let header = match header_from_gossip_payload(&payload) {
+                Ok(h) => h,
                 Err(e) => {
                     eprintln!("  decode error (skipped): {e}");
                     continue;
                 }
             };
             // --- verify-before-ingest: untrusted sender, no trust in the bytes ---
-            match verifier.verify_tip(block) {
+            match verifier.verify_tip(header) {
                 Ok(Some(tip)) => {
                     let height = tip.height();
                     let outcome = monitor.ingest(&tip);

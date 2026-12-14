@@ -14,7 +14,7 @@ use mina_relay::rpc_net::{fetch_best_tip, fetch_sync_ledger_answers};
 use mina_relay::{network_seeds, subscribe_blocks};
 use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
-    block_from_gossip_payload, staking_epoch_ledger_hash, sync_ledger_queries,
+    header_from_gossip_payload, staking_epoch_ledger_hash, sync_ledger_queries,
     verify_account_at_root, Verifier, LEDGER_DEPTH,
 };
 
@@ -44,10 +44,10 @@ async fn devnet_tip_verifies_end_to_end() {
         .take()
         .expect("received at least one devnet block within 180s");
 
-    let block = block_from_gossip_payload(&payload).expect("decode gossip block");
+    let header = header_from_gossip_payload(&payload).expect("decode gossip block header");
     let verifier = Verifier::devnet();
     assert!(
-        verifier.verify_block(&block),
+        verifier.verify_header(&header),
         "a live devnet tip's proof must verify",
     );
 }

@@ -113,7 +113,7 @@ pub fn is_new_state_payload(data: &[u8]) -> bool {
 /// Connect to a Mina network over gossip and invoke `on_block` with the raw gossip
 /// payload of each `NewState` (block). Thin wrapper over [`subscribe_gossip`] that
 /// filters to the block tag (`0`); the payload is in the exact form
-/// [`mina_verify::block_from_gossip_payload`] expects.
+/// [`mina_verify::header_from_gossip_payload`] expects.
 pub async fn subscribe_blocks<F, T>(
     chain_id: &str,
     peers: &[&str],

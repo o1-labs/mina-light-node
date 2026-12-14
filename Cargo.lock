@@ -3095,7 +3095,7 @@ dependencies = [
 [[package]]
 name = "mina-verify"
 version = "0.0.1"
-source = "git+https://github.com/MinaProtocol/mina-verify?rev=7128bcba631ef7f8c5b2aabefda0f5077ce3afc3#7128bcba631ef7f8c5b2aabefda0f5077ce3afc3"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=c23c747d23e0fbd10aff8f37ff419440aa3b1ab7#c23c747d23e0fbd10aff8f37ff419440aa3b1ab7"
 dependencies = [
  "ark-ec",
  "ark-ff",
@@ -3119,7 +3119,7 @@ dependencies = [
 [[package]]
 name = "mina-verify-capture"
 version = "0.0.1"
-source = "git+https://github.com/MinaProtocol/mina-verify?rev=7128bcba631ef7f8c5b2aabefda0f5077ce3afc3#7128bcba631ef7f8c5b2aabefda0f5077ce3afc3"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=c23c747d23e0fbd10aff8f37ff419440aa3b1ab7#c23c747d23e0fbd10aff8f37ff419440aa3b1ab7"
 dependencies = [
  "binprot",
  "blake2",

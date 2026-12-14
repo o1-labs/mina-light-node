@@ -34,21 +34,21 @@ network on its post-Mesa chain id, verifies blocks on the post-Mesa keys, and sp
 post-Mesa p2p RPCs (`get_best_tip` version 3, `answer_sync_ledger_query` version 5, the
 32-field account).
 
-| Works on post-Mesa devnet and mainnet | Does not work yet |
-|---|---|
-| Join the p2p network and discover peers | Gossiped blocks that contain a zkApp command are skipped (see below) |
-| Verify each gossiped block before adopting it as the tip | |
-| `/tip`, `/status`, `/health`, `/ready`, `/metrics` | |
-| `/mempool` | |
-| `GET /account` by index and by public key, including zkApp accounts | |
-| `mina-light-node-mapgen` (the baked `pubkey → index` map) | |
-| Fetching the best tip over RPC (`fetch_best_tip`) | |
+Works on post-Mesa devnet and mainnet:
 
-A gossiped block is decoded whole before it is verified, and `mina-p2p-messages` still
-has the pre-Mesa zkApp layout (8 state elements, where Mesa has 32). A block with a zkApp
-command therefore fails to decode and is dropped without being counted; the tip moves on
-with the next block that has none. The best-tip RPC does not have this problem: it reads
-only the header.
+- Join the p2p network and discover peers
+- Verify each gossiped block before adopting it as the tip, including blocks with zkApp
+  commands
+- `/tip`, `/status`, `/health`, `/ready`, `/metrics`
+- `/mempool`
+- `GET /account` by index and by public key, including zkApp accounts
+- `mina-light-node-mapgen` (the baked `pubkey → index` map)
+- Fetching the best tip over RPC (`fetch_best_tip`)
+
+A block is verified from its header, both from gossip and from the best-tip RPC. The
+header is all the proof covers, and `mina-p2p-messages` still has the pre-Mesa zkApp
+layout (8 state elements, where Mesa has 32), so the body of a block with a zkApp command
+cannot be decoded. The node never reads block bodies.
 
 `POST /submit` has not been tried on a post-Mesa network.
 
@@ -92,7 +92,8 @@ proves the real chain and exposes the signals to alert on. The tip is fork-choic
 (`ChainMonitor`), so reorgs/forks are counted, not just height. Example Prometheus alerts:
 `mina_light_node_seconds_since_last_verified` high (chain stalled / node eclipsed),
 `mina_light_node_reorgs_total` rising (deep reorgs), `mina_light_node_min_window_density` low
-(chain-quality / censorship), `mina_light_node_rejected_total` > 0 (a peer served bad proofs).
+(chain-quality / censorship), `mina_light_node_rejected_total` > 0 (a peer served bad proofs),
+`mina_light_node_undecodable_total` > 0 (the node cannot read some blocks and is blind to them).
 Cross-check your Rosetta/RPC tip against `/tip` (and balances against `/account`) to catch a
 stale or lying provider. If the verifier can't be built the process exits non-zero (it never
 runs "healthy" while verifying nothing).

@@ -51,7 +51,7 @@ use mina_relay::mempool::MempoolView;
 use mina_relay::{network_seeds, rpc_net, subscribe_gossip, Multiaddr, PeerId};
 use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
-    block_from_gossip_payload, header_from_precomputed, staking_epoch_ledger_hash,
+    header_from_gossip_payload, header_from_precomputed, staking_epoch_ledger_hash,
     sync_ledger_queries, verify_account_at_root, BlockHeader, ChainMonitor, Ingest, Verifier,
     VerifierError, LEDGER_DEPTH,
 };
@@ -89,6 +89,9 @@ struct AppState {
     index: RwLock<Option<IndexCache>>,
     verified: AtomicU64,
     rejected: AtomicU64,
+    /// Gossiped blocks whose header could not be decoded. Should stay 0: a non-zero count
+    /// means the node is blind to some of the chain.
+    undecodable: AtomicU64,
     /// Reorgs (the new tip won fork-choice over a competing branch) and non-winning
     /// competing forks seen — finality/safety signals for the integrity monitor.
     reorgs: AtomicU64,
@@ -316,6 +319,7 @@ async fn main() {
         index: RwLock::new(None),
         verified: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
+        undecodable: AtomicU64::new(0),
         reorgs: AtomicU64::new(0),
         forks: AtomicU64::new(0),
         peer_count: AtomicU64::new(0),
@@ -415,12 +419,18 @@ async fn main() {
             const BAN_THRESHOLD: u32 = 3;
             let mut strikes: HashMap<PeerId, u32> = HashMap::new();
             while let Ok((src, payload)) = block_rx.recv() {
-                let block = match block_from_gossip_payload(&payload) {
-                    Ok(b) => b,
-                    Err(_) => continue,
+                // The header alone: it is all the proof covers, and a body with a zkApp
+                // command is in a layout the message types cannot decode.
+                let header = match header_from_gossip_payload(&payload) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        state.undecodable.fetch_add(1, Ordering::Relaxed);
+                        log::warn!("undecodable block from {src} (skipped): {e}");
+                        continue;
+                    }
                 };
                 // Trust gate: only a proof-verified block can become the tip.
-                match verifier.verify_tip(block) {
+                match verifier.verify_tip(header) {
                     Ok(Some(t)) => {
                         state.verified.fetch_add(1, Ordering::Relaxed);
                         state
@@ -458,7 +468,7 @@ async fn main() {
                             log::info!("verified tip h{height}");
                             *state.tip.write().unwrap() = Some(TipInfo {
                                 state_hash: t.state_hash().to_string(),
-                                header: t.block().header.clone(),
+                                header: t.header().clone(),
                                 height,
                             });
                         }
@@ -474,7 +484,10 @@ async fn main() {
                             let _ = ban_holder.lock().unwrap().send(src);
                         }
                     }
-                    Err(e) => log::debug!("malformed block (skipped): {e:?}"),
+                    Err(e) => {
+                        state.undecodable.fetch_add(1, Ordering::Relaxed);
+                        log::warn!("malformed block from {src} (skipped): {e:?}");
+                    }
                 }
             }
         });
@@ -713,6 +726,8 @@ struct StatusResponse {
     peers: u64,
     verified: u64,
     rejected: u64,
+    /// Gossiped blocks that could not be decoded (should be 0).
+    undecodable: u64,
     reorgs: u64,
     forks: u64,
     banned: u64,
@@ -744,6 +759,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
         peers: state.peer_count.load(Ordering::Relaxed),
         verified: state.verified.load(Ordering::Relaxed),
         rejected: state.rejected.load(Ordering::Relaxed),
+        undecodable: state.undecodable.load(Ordering::Relaxed),
         reorgs: state.reorgs.load(Ordering::Relaxed),
         forks: state.forks.load(Ordering::Relaxed),
         banned: state.banned.load(Ordering::Relaxed),
@@ -792,6 +808,13 @@ async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "counter",
         "blocks rejected (invalid proof)",
         state.rejected.load(Ordering::Relaxed),
+    );
+    m(
+        &mut s,
+        "mina_light_node_undecodable_total",
+        "counter",
+        "gossiped blocks that could not be decoded",
+        state.undecodable.load(Ordering::Relaxed),
     );
     m(
         &mut s,

@@ -1,5 +1,6 @@
 use mina_p2p_messages::v2::StateHash;
 
+use super::cross_check::CONFIRMATIONS;
 use super::{AnchorSource, AnchoredChain, AnchoringStatus, BlockId, Unlinked, FINALITY_DEPTH};
 
 /// The node's anchored chain, where its anchor came from, and the blocks it refused.
@@ -13,6 +14,8 @@ pub struct Anchoring {
     last_refusal: Option<String>,
     /// The anchor as last saved to (or read back from) the anchor file.
     saved: Option<BlockId>,
+    /// The best tip, as last given to [`Anchoring::advance`].
+    best: Option<StateHash>,
 }
 
 impl Anchoring {
@@ -91,7 +94,20 @@ impl Anchoring {
     pub fn advance(&mut self, best: &StateHash) {
         if let Some(chain) = self.chain.as_mut() {
             chain.advance(best, FINALITY_DEPTH);
+            self.best = Some(best.clone());
         }
+    }
+
+    /// The block to cross-check: on the chain of the best tip, [`CONFIRMATIONS`] below it,
+    /// or the anchor when fewer blocks are linked. `None` before the first best tip.
+    pub fn block_to_compare(&self) -> Option<BlockId> {
+        let chain = self.chain.as_ref()?;
+        let best = self.best.as_ref()?;
+        let height = chain
+            .height_of(best)?
+            .saturating_sub(CONFIRMATIONS)
+            .max(chain.anchor().height);
+        chain.ancestor_at(best, height)
     }
 
     /// The anchor, when it differs from what was last saved. Marks it saved.
@@ -226,6 +242,19 @@ mod tests {
         }
         restarted.advance(&hash(400));
         assert_eq!(restarted.unsaved(), Some(block(110)));
+    }
+
+    #[test]
+    fn compares_a_block_ten_below_the_best_tip_or_the_anchor() {
+        let mut anchoring = Anchoring::start(Some(block(100)), None);
+        assert_eq!(anchoring.block_to_compare(), None, "no best tip yet");
+        for h in 101..=130u64 {
+            anchoring.admit(&hash(h), h as u32, &hash(h - 1)).unwrap();
+        }
+        anchoring.advance(&hash(105));
+        assert_eq!(anchoring.block_to_compare(), Some(block(100)));
+        anchoring.advance(&hash(130));
+        assert_eq!(anchoring.block_to_compare(), Some(block(120)));
     }
 
     #[test]

@@ -20,6 +20,9 @@
 //!      MINA_VK_JSON (optional, for networks without an embedded VK),
 //!      LIGHT_NODE_PEERS (optional comma-separated multiaddrs — override the seed peers,
 //!      e.g. to pin a static-peer spoke to a relay fleet; see LIGHT_NODE_STATIC_PEERS).
+//!
+//! Anchoring, the trust beyond the proof: `mina_light_node::trust::config` documents
+//! LIGHT_NODE_CHECKPOINT and LIGHT_NODE_ANCHOR_FILE.
 
 // jemalloc returns freed memory to the OS far better than glibc malloc, whose per-thread
 // arenas retain the verifier's large transient allocations and ratchet RSS to a high
@@ -40,6 +43,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mina_light_node::trust::{AnchorConfig, AnchorGate, AnchoringStatus};
 use mina_light_node::{index_map, sweep_index_map};
 use mina_p2p_messages::binprot::BinProtRead;
 use mina_p2p_messages::v2::{
@@ -108,6 +112,9 @@ struct AppState {
     /// A tip older than this many seconds is considered stale — `/ready` fails and
     /// `/tip` flags it. Set from `LIGHT_NODE_STALE_SECS` (default 900).
     stale_secs: u64,
+    /// Adopts a gossiped tip only once it links by hash to the anchor (gossip mode; the
+    /// precomputed-block source is not anchored).
+    anchor: AnchorGate,
 }
 
 /// Freshness of the verified tip — the signal `/ready` gates traffic on and `/tip`
@@ -308,6 +315,12 @@ async fn main() {
         .unwrap_or_else(|_| "127.0.0.1:8645".into())
         .parse()
         .expect("LIGHT_NODE_HTTP_ADDR");
+    let anchor = AnchorConfig::from_env()
+        .and_then(|config| AnchorGate::open(config, chain_id, peers))
+        .unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        });
 
     let state = Arc::new(AppState {
         network: network.clone(),
@@ -330,6 +343,7 @@ async fn main() {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(900),
+        anchor,
     });
 
     // Baked map: if LIGHT_NODE_INDEX_MAP points at a .bin (built by `mapgen`), load it so
@@ -400,6 +414,8 @@ async fn main() {
         let net = network.clone();
         let state = state.clone();
         let ban_holder = ban_holder.clone();
+        // The worker is a plain thread; it reaches the runtime for ancestry proofs.
+        let rt = tokio::runtime::Handle::current();
         std::thread::spawn(move || {
             // Fail loud if we can't build a verifier — a light *node* that can't verify
             // is just an untrusted relay. (Without this the thread would die and the
@@ -433,6 +449,11 @@ async fn main() {
                 match verifier.verify_tip(header) {
                     Ok(Some(t)) => {
                         state.verified.fetch_add(1, Ordering::Relaxed);
+                        // Second gate: the tip must link by hash to the anchor. That does
+                        // not rest on the proof, so a forged history stops here.
+                        if state.anchor.admit(&rt, &t).is_err() {
+                            continue;
+                        }
                         state
                             .last_verified_unix
                             .store(now_unix(), Ordering::Relaxed);
@@ -471,6 +492,7 @@ async fn main() {
                                 header: t.header().clone(),
                                 height,
                             });
+                            state.anchor.advance(t.state_hash());
                         }
                     }
                     Ok(None) => {
@@ -707,6 +729,7 @@ async fn ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             "status": status,
             "seconds_since_verified": f.seconds_since_verified,
             "stale_after_secs": state.stale_secs,
+            "last_unanchored_reason": state.anchor.status().last_refusal,
         })),
     )
 }
@@ -736,6 +759,7 @@ struct StatusResponse {
     uptime_secs: u64,
     /// Sync freshness; `null` until the first verified tip.
     seconds_since_last_verified: Option<u64>,
+    anchoring: AnchoringStatus,
 }
 
 /// Rich health + chain-quality view — the integrity monitor's read model.
@@ -766,6 +790,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
         gossip_restarts: state.gossip_restarts.load(Ordering::Relaxed),
         uptime_secs: state.started.elapsed().as_secs(),
         seconds_since_last_verified: (last != 0).then(|| now_unix().saturating_sub(last)),
+        anchoring: state.anchor.status(),
     }))
 }
 
@@ -816,6 +841,9 @@ async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "gossiped blocks that could not be decoded",
         state.undecodable.load(Ordering::Relaxed),
     );
+    for metric in state.anchor.status().metrics() {
+        let _ = write!(s, "{metric}");
+    }
     m(
         &mut s,
         "mina_light_node_reorgs_total",

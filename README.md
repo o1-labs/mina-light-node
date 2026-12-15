@@ -104,6 +104,43 @@ unverified tip regardless. With Kademlia discovery keeping `mina_light_node_peer
 (~20+), banning a bad peer is safe — there are plenty of honest ones to fall back on. Alert
 on `mina_light_node_peers` low (eclipse risk) and `mina_light_node_banned_total` rising.
 
+### Trusted checkpoints
+
+The blockchain proof is only as strong as the proof system. If proofs can be forged (for
+example by a quantum computer, which breaks the curves Mina's proofs and signatures use),
+a node that trusts only the proof would accept a forged history. Anchoring does not rest
+on the proof.
+
+The node adopts only tips it can link, by hash, to a block it trusts (the anchor). A
+block's state hash is the hash of its parent's state hash and its own contents, so the
+link is checked without the proof. A tip links through its parent, or through an ancestry
+proof a peer sends (`get_transition_chain_proof`). The anchor follows the chain 290 blocks
+(Mina's `k`) behind the tip, so the node never rewrites history below it.
+
+The anchor comes from, in order of preference:
+
+| Source | Set with |
+|---|---|
+| A block you trust, written `height:state_hash` | `LIGHT_NODE_CHECKPOINT` |
+| The anchor the node saved when it last ran | `LIGHT_NODE_ANCHOR_FILE` (a file path; the node writes the anchor there whenever it moves) |
+| A block 290 below the first block the node verifies (trust on first use) | neither of the above |
+
+When both a checkpoint and a saved anchor exist, the higher one is used. Peers prove
+ancestry only about 590 blocks back (their transition frontier and root history, roughly a
+day), so a checkpoint must be recent, and a saved anchor older than that cannot be linked.
+The node then adopts nothing and `/ready` says why (`last_unanchored_reason`); set a recent
+`LIGHT_NODE_CHECKPOINT` to continue. Take a checkpoint from sources you trust, for example
+several independent nodes that agree.
+
+`/status` shows `anchoring` (the anchor, where it came from, how many verified blocks were
+refused and why the last one was). Metrics: `mina_light_node_unanchored_total`,
+`mina_light_node_anchor_height`.
+
+Anchoring does not apply with `LIGHT_NODE_BLOCKS_DIR` (the precomputed-block tip source).
+It does not make the node safe against an attacker who can forge proofs from the start:
+with no checkpoint, the first chain it sees is trusted. It stops a forged history from
+replacing one the node already follows.
+
 ### Baked `pubkey → index` map
 
 By-public-key needs a `pubkey → leaf-index` map (the sync-ledger RPC indexes by leaf, not

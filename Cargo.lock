@@ -2933,6 +2933,7 @@ dependencies = [
  "mina-verify",
  "serde",
  "serde_json",
+ "thiserror 2.0.11",
  "tikv-jemallocator",
  "tokio",
 ]
@@ -3095,7 +3096,7 @@ dependencies = [
 [[package]]
 name = "mina-verify"
 version = "0.0.1"
-source = "git+https://github.com/MinaProtocol/mina-verify?rev=c23c747d23e0fbd10aff8f37ff419440aa3b1ab7#c23c747d23e0fbd10aff8f37ff419440aa3b1ab7"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=6fec59a0b8cc131df0db17fcee9183997eb0726b#6fec59a0b8cc131df0db17fcee9183997eb0726b"
 dependencies = [
  "ark-ec",
  "ark-ff",
@@ -3119,7 +3120,7 @@ dependencies = [
 [[package]]
 name = "mina-verify-capture"
 version = "0.0.1"
-source = "git+https://github.com/MinaProtocol/mina-verify?rev=c23c747d23e0fbd10aff8f37ff419440aa3b1ab7#c23c747d23e0fbd10aff8f37ff419440aa3b1ab7"
+source = "git+https://github.com/MinaProtocol/mina-verify?rev=6fec59a0b8cc131df0db17fcee9183997eb0726b#6fec59a0b8cc131df0db17fcee9183997eb0726b"
 dependencies = [
  "binprot",
  "blake2",

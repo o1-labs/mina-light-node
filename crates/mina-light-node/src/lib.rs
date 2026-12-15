@@ -2,6 +2,8 @@
 //! the `mapgen` index-map generator).
 
 pub mod index_map;
+pub mod metric;
+pub mod trust;
 
 use std::time::Duration;
 

@@ -14,10 +14,10 @@ mina-relay = { path = "crates/mina-relay" }
 # Verifier — the trust gate. The Mesa line of MinaProtocol/mina-verify: proof-systems
 # ab84160 (kimchi 0.6.0, what post-Mesa blocks need) and the post-Mesa devnet/mainnet
 # verification keys. The num-bigint patches come transitively from its workspace.
-mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "c23c747d23e0fbd10aff8f37ff419440aa3b1ab7" }
+mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "6fec59a0b8cc131df0db17fcee9183997eb0726b" }
 # The p2p RPC client mina-relay re-exports. Same repo and rev as mina-verify; it depends
 # on libp2p and the message types only.
-mina-verify-capture = { git = "https://github.com/MinaProtocol/mina-verify", rev = "c23c747d23e0fbd10aff8f37ff419440aa3b1ab7" }
+mina-verify-capture = { git = "https://github.com/MinaProtocol/mina-verify", rev = "6fec59a0b8cc131df0db17fcee9183997eb0726b" }
 
 # Message types (proof-systems-agnostic subset used by mina-relay) — must be the same
 # mina-rust rev mina-verify builds on, so the graph unifies on one mina-p2p-messages.
@@ -36,6 +36,9 @@ log = "0.4"
 axum = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Typed errors for the checkpoint and anchor models.
+thiserror = "2"
 
 # Global allocator. The recursive-proof verifier (kimchi/pasta) makes large transient
 # allocations per `verify_tip`; glibc malloc retains those pages across its per-thread

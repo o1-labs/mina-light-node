@@ -111,7 +111,9 @@ example by a quantum computer, which breaks the curves Mina's proofs and signatu
 a node that trusts only the proof would accept a forged history. Anchoring does not rest
 on the proof.
 
-The node adopts only tips it can link, by hash, to a block it trusts (the anchor). A
+Anchoring is off unless you set `LIGHT_NODE_CHECKPOINT` or `LIGHT_NODE_ANCHOR_FILE`; with
+neither, the node adopts any tip whose proof verifies. When on, the node adopts only tips it
+can link, by hash, to a block it trusts (the anchor). A
 block's state hash is the hash of its parent's state hash and its own contents, so the
 link is checked without the proof. A tip links through its parent, or through an ancestry
 proof a peer sends (`get_transition_chain_proof`). The anchor follows the chain 290 blocks
@@ -123,7 +125,7 @@ The anchor comes from, in order of preference:
 |---|---|
 | A block you trust, written `height:state_hash` | `LIGHT_NODE_CHECKPOINT` |
 | The anchor the node saved when it last ran | `LIGHT_NODE_ANCHOR_FILE` (a file path; the node writes the anchor there whenever it moves) |
-| A block 290 below the first block the node verifies (trust on first use) | neither of the above |
+| A block 290 below the first block the node verifies (trust on first use) | `LIGHT_NODE_ANCHOR_FILE` alone, before anything is saved |
 
 When both a checkpoint and a saved anchor exist, the higher one is used. Peers prove
 ancestry only about 590 blocks back (their transition frontier and root history, roughly a
@@ -132,7 +134,7 @@ The node then adopts nothing and `/ready` says why (`last_unanchored_reason`); s
 `LIGHT_NODE_CHECKPOINT` to continue. Take a checkpoint from sources you trust, for example
 several independent nodes that agree.
 
-`/status` shows `anchoring` (the anchor, where it came from, how many verified blocks were
+`/status` shows `anchoring` (`null` when off; otherwise the anchor, where it came from, how many verified blocks were
 refused and why the last one was). Metrics: `mina_light_node_unanchored_total`,
 `mina_light_node_anchor_height`.
 

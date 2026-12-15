@@ -21,8 +21,8 @@
 //!      LIGHT_NODE_PEERS (optional comma-separated multiaddrs — override the seed peers,
 //!      e.g. to pin a static-peer spoke to a relay fleet; see LIGHT_NODE_STATIC_PEERS).
 //!
-//! Anchoring, the trust beyond the proof: `mina_light_node::trust::config` documents
-//! LIGHT_NODE_CHECKPOINT and LIGHT_NODE_ANCHOR_FILE.
+//! Anchoring, the trust beyond the proof, is off unless LIGHT_NODE_CHECKPOINT or
+//! LIGHT_NODE_ANCHOR_FILE is set: `mina_light_node::trust::config` documents both.
 
 // jemalloc returns freed memory to the OS far better than glibc malloc, whose per-thread
 // arenas retain the verifier's large transient allocations and ratchet RSS to a high
@@ -43,6 +43,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
 use mina_light_node::trust::{AnchorConfig, AnchorGate, AnchoringStatus};
 use mina_light_node::{index_map, sweep_index_map};
 use mina_p2p_messages::binprot::BinProtRead;
@@ -113,8 +114,8 @@ struct AppState {
     /// `/tip` flags it. Set from `LIGHT_NODE_STALE_SECS` (default 900).
     stale_secs: u64,
     /// Adopts a gossiped tip only once it links by hash to the anchor (gossip mode; the
-    /// precomputed-block source is not anchored).
-    anchor: AnchorGate,
+    /// precomputed-block source is not anchored). `None` when anchoring is off.
+    anchor: Option<AnchorGate>,
 }
 
 /// Freshness of the verified tip — the signal `/ready` gates traffic on and `/tip`
@@ -316,11 +317,18 @@ async fn main() {
         .parse()
         .expect("LIGHT_NODE_HTTP_ADDR");
     let anchor = AnchorConfig::from_env()
-        .and_then(|config| AnchorGate::open(config, chain_id, peers))
+        .and_then(|config| {
+            config
+                .map(|config| AnchorGate::open(config, chain_id, peers))
+                .transpose()
+        })
         .unwrap_or_else(|e| {
             eprintln!("error: {e}");
             std::process::exit(2);
         });
+    if anchor.is_none() {
+        log::info!("anchoring off: set {CHECKPOINT_VAR} or {ANCHOR_FILE_VAR} to adopt only tips linked to a trusted anchor");
+    }
 
     let state = Arc::new(AppState {
         network: network.clone(),
@@ -449,9 +457,11 @@ async fn main() {
                 match verifier.verify_tip(header) {
                     Ok(Some(t)) => {
                         state.verified.fetch_add(1, Ordering::Relaxed);
-                        // Second gate: the tip must link by hash to the anchor. That does
-                        // not rest on the proof, so a forged history stops here.
-                        if state.anchor.admit(&rt, &t).is_err() {
+                        // Second gate, when anchoring is on: the tip must link by hash to
+                        // the anchor. That does not rest on the proof, so a forged history
+                        // stops here.
+                        let anchor = state.anchor.as_ref();
+                        if anchor.is_some_and(|anchor| anchor.admit(&rt, &t).is_err()) {
                             continue;
                         }
                         state
@@ -492,7 +502,9 @@ async fn main() {
                                 header: t.header().clone(),
                                 height,
                             });
-                            state.anchor.advance(t.state_hash());
+                            if let Some(anchor) = &state.anchor {
+                                anchor.advance(t.state_hash());
+                            }
                         }
                     }
                     Ok(None) => {
@@ -729,7 +741,7 @@ async fn ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             "status": status,
             "seconds_since_verified": f.seconds_since_verified,
             "stale_after_secs": state.stale_secs,
-            "last_unanchored_reason": state.anchor.status().last_refusal,
+            "last_unanchored_reason": state.anchor.as_ref().and_then(|a| a.status().last_refusal),
         })),
     )
 }
@@ -759,7 +771,8 @@ struct StatusResponse {
     uptime_secs: u64,
     /// Sync freshness; `null` until the first verified tip.
     seconds_since_last_verified: Option<u64>,
-    anchoring: AnchoringStatus,
+    /// `null` when anchoring is off.
+    anchoring: Option<AnchoringStatus>,
 }
 
 /// Rich health + chain-quality view — the integrity monitor's read model.
@@ -790,7 +803,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
         gossip_restarts: state.gossip_restarts.load(Ordering::Relaxed),
         uptime_secs: state.started.elapsed().as_secs(),
         seconds_since_last_verified: (last != 0).then(|| now_unix().saturating_sub(last)),
-        anchoring: state.anchor.status(),
+        anchoring: state.anchor.as_ref().map(AnchorGate::status),
     }))
 }
 
@@ -841,7 +854,7 @@ async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "gossiped blocks that could not be decoded",
         state.undecodable.load(Ordering::Relaxed),
     );
-    for metric in state.anchor.status().metrics() {
+    for metric in state.anchor.iter().flat_map(|a| a.status().metrics()) {
         let _ = write!(s, "{metric}");
     }
     m(

@@ -21,8 +21,10 @@
 //!      LIGHT_NODE_PEERS (optional comma-separated multiaddrs — override the seed peers,
 //!      e.g. to pin a static-peer spoke to a relay fleet; see LIGHT_NODE_STATIC_PEERS).
 //!
-//! Anchoring, the trust beyond the proof, is off unless LIGHT_NODE_CHECKPOINT or
-//! LIGHT_NODE_ANCHOR_FILE is set: `mina_light_node::trust::config` documents both.
+//! Trust beyond the proof, all off unless set: `mina_light_node::trust::config` documents
+//! LIGHT_NODE_CHECKPOINT and LIGHT_NODE_ANCHOR_FILE (anchoring), and
+//! LIGHT_NODE_CROSS_CHECK_URLS and LIGHT_NODE_CROSS_CHECK_SECS (cross-checking, which needs
+//! anchoring).
 //!
 //! Relaying for a hidden block producer: LIGHT_NODE_P2P_KEY keeps the peer ID across
 //! restarts and LIGHT_NODE_PRIVATE_PEERS names the producer, which this node then never
@@ -49,7 +51,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
-use mina_light_node::trust::{AnchorConfig, AnchorGate, AnchoringStatus};
+use mina_light_node::trust::cross_check::{CrossCheckReport, CrossChecker, LatestReport};
+use mina_light_node::trust::{
+    AnchorConfig, AnchorGate, AnchoringStatus, ConfigError, CrossCheckConfig,
+};
 use mina_light_node::{index_map, sweep_index_map};
 use mina_p2p_messages::binprot::BinProtRead;
 use mina_p2p_messages::v2::{
@@ -121,6 +126,26 @@ struct AppState {
     /// Adopts a gossiped tip only once it links by hash to the anchor (gossip mode; the
     /// precomputed-block source is not anchored). `None` when anchoring is off.
     anchor: Option<AnchorGate>,
+    /// The latest comparison with other nodes (`LIGHT_NODE_CROSS_CHECK_URLS`).
+    cross_check: LatestReport,
+}
+
+/// Compare the anchored chain with other nodes in the background.
+fn spawn_cross_check(state: Arc<AppState>, config: CrossCheckConfig) {
+    tokio::spawn(async move {
+        CrossChecker::new(config)
+            .run(
+                || state.anchor.as_ref().and_then(AnchorGate::block_to_compare),
+                |report| state.cross_check.publish(report),
+            )
+            .await
+    });
+}
+
+/// Exit on a configuration value the node cannot use.
+fn exit_on_config_error(e: impl std::fmt::Display) -> ! {
+    eprintln!("error: {e}");
+    std::process::exit(2);
 }
 
 /// Freshness of the verified tip — the signal `/ready` gates traffic on and `/tip`
@@ -327,22 +352,20 @@ async fn main() {
                 .map(|config| AnchorGate::open(config, chain_id, peers))
                 .transpose()
         })
-        .unwrap_or_else(|e| {
-            eprintln!("error: {e}");
-            std::process::exit(2);
-        });
+        .unwrap_or_else(|e| exit_on_config_error(e));
     let relay = RelayConfig::from_env()
         .and_then(RelayConfig::into_options)
-        .unwrap_or_else(|e| {
-            eprintln!("error: {e}");
-            std::process::exit(2);
-        });
+        .unwrap_or_else(|e| exit_on_config_error(e));
     if !relay.private_peers.is_empty() {
         let count = relay.private_peers.iter().count();
         log::info!("relaying for {count} private peer(s), which this node never names");
     }
     if anchor.is_none() {
         log::info!("anchoring off: set {CHECKPOINT_VAR} or {ANCHOR_FILE_VAR} to adopt only tips linked to a trusted anchor");
+    }
+    let cross_check = CrossCheckConfig::from_env().unwrap_or_else(|e| exit_on_config_error(e));
+    if cross_check.is_some() && anchor.is_none() {
+        exit_on_config_error(ConfigError::CrossCheckWithoutAnchoring);
     }
 
     let state = Arc::new(AppState {
@@ -367,6 +390,7 @@ async fn main() {
             .and_then(|s| s.parse().ok())
             .unwrap_or(900),
         anchor,
+        cross_check: LatestReport::default(),
     });
 
     // Baked map: if LIGHT_NODE_INDEX_MAP points at a .bin (built by `mapgen`), load it so
@@ -669,6 +693,10 @@ async fn main() {
         });
     }
 
+    if let Some(config) = cross_check {
+        spawn_cross_check(state.clone(), config);
+    }
+
     let app = Router::new()
         .route("/health", get(health))
         .route("/healthz", get(health))
@@ -746,20 +774,60 @@ async fn tip(State(state): State<Arc<AppState>>) -> Result<Json<TipResponse>, Ap
 async fn ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let f = freshness(&state);
     let has_tip = state.tip.read().unwrap().is_some();
-    let (code, status) = match (has_tip, f.is_fresh) {
-        (true, true) => (StatusCode::OK, "ready"),
-        (false, _) => (StatusCode::SERVICE_UNAVAILABLE, "no verified tip yet"),
-        (true, false) => (StatusCode::SERVICE_UNAVAILABLE, "stale"),
-    };
+    let readiness = Readiness::of(has_tip, &f, state.cross_check.is_conflict());
     (
-        code,
+        readiness.status_code(),
         Json(serde_json::json!({
-            "status": status,
+            "status": readiness.message(),
             "seconds_since_verified": f.seconds_since_verified,
             "stale_after_secs": state.stale_secs,
             "last_unanchored_reason": state.anchor.as_ref().and_then(|a| a.status().last_refusal),
         })),
     )
+}
+
+/// What `/ready` answers, in order of precedence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Readiness {
+    /// No tip has been verified yet.
+    NoTip,
+    /// The last verified tip is older than the staleness threshold.
+    Stale,
+    /// Other nodes contradict this node's chain (see `/status` `cross_check`).
+    Contradicted,
+    Ready,
+}
+
+impl Readiness {
+    fn of(has_tip: bool, freshness: &Freshness, cross_check_conflict: bool) -> Self {
+        if !has_tip {
+            Readiness::NoTip
+        } else if !freshness.is_fresh {
+            Readiness::Stale
+        } else if cross_check_conflict {
+            Readiness::Contradicted
+        } else {
+            Readiness::Ready
+        }
+    }
+
+    fn status_code(self) -> StatusCode {
+        match self {
+            Readiness::Ready => StatusCode::OK,
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Readiness::NoTip => "no verified tip yet",
+            Readiness::Stale => "stale",
+            Readiness::Contradicted => {
+                "other nodes contradict this chain (see /status cross_check)"
+            }
+            Readiness::Ready => "ready",
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -789,6 +857,8 @@ struct StatusResponse {
     seconds_since_last_verified: Option<u64>,
     /// `null` when anchoring is off.
     anchoring: Option<AnchoringStatus>,
+    /// The latest comparison with other nodes; `null` before the first, or when off.
+    cross_check: Option<CrossCheckReport>,
 }
 
 /// Rich health + chain-quality view — the integrity monitor's read model.
@@ -820,6 +890,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
         uptime_secs: state.started.elapsed().as_secs(),
         seconds_since_last_verified: (last != 0).then(|| now_unix().saturating_sub(last)),
         anchoring: state.anchor.as_ref().map(AnchorGate::status),
+        cross_check: state.cross_check.get(),
     }))
 }
 
@@ -870,7 +941,13 @@ async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "gossiped blocks that could not be decoded",
         state.undecodable.load(Ordering::Relaxed),
     );
-    for metric in state.anchor.iter().flat_map(|a| a.status().metrics()) {
+    let cross_check = state.cross_check.get();
+    let trust_metrics = state
+        .anchor
+        .iter()
+        .flat_map(|anchor| anchor.status().metrics())
+        .chain(cross_check.iter().flat_map(CrossCheckReport::metrics));
+    for metric in trust_metrics {
         let _ = write!(s, "{metric}");
     }
     m(
@@ -1227,6 +1304,21 @@ async fn submit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readiness_takes_the_first_reason_not_to_serve() {
+        let fresh = freshness_at(100, 90, 900);
+        let stale = freshness_at(10_000, 90, 900);
+        assert_eq!(Readiness::of(false, &fresh, true), Readiness::NoTip);
+        assert_eq!(Readiness::of(true, &stale, true), Readiness::Stale);
+        assert_eq!(Readiness::of(true, &fresh, true), Readiness::Contradicted);
+        assert_eq!(Readiness::of(true, &fresh, false), Readiness::Ready);
+        assert_eq!(Readiness::Ready.status_code(), StatusCode::OK);
+        assert_eq!(
+            Readiness::Contradicted.status_code(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 
     #[test]
     fn parse_precomputed_height_normal() {

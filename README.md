@@ -143,6 +143,20 @@ It does not make the node safe against an attacker who can forge proofs from the
 with no checkpoint, the first chain it sees is trusted. It stops a forged history from
 replacing one the node already follows.
 
+### Cross-checking
+
+With `LIGHT_NODE_CROSS_CHECK_URLS` (comma-separated GraphQL endpoints of other Mina nodes),
+the node compares a block of its anchored chain 10 blocks below the tip with each source
+every `LIGHT_NODE_CROSS_CHECK_SECS` (default 300). Sources are not trusted: the result is
+reported, not acted on. When some source disagrees and no more sources agree than
+disagree, `/ready` returns 503. No source is configured by default. Cross-checking needs
+anchoring (see above): with the sources set and anchoring off, the node exits with an error.
+
+`/status` shows `cross_check` (each source's verdict). Metrics:
+`mina_light_node_cross_check_{agreeing,disagreeing,unavailable,conflict}`. Like anchoring,
+it does not apply with `LIGHT_NODE_BLOCKS_DIR`, and every source can be wrong: it makes a
+disagreement visible, it does not settle it.
+
 ### Relay for a hidden block producer
 
 A block producer can stay off the public network and reach it only through relays: it runs

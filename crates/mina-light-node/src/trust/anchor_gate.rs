@@ -6,7 +6,9 @@ use mina_p2p_messages::v2::StateHash;
 use mina_relay::rpc_net::fetch_transition_chain_proof;
 use mina_verify::{verify_transition_chain, VerifiedTip};
 
-use super::{AnchorConfig, Anchoring, AnchoringStatus, ConfigError, Unlinked, FINALITY_DEPTH};
+use super::{
+    AnchorConfig, Anchoring, AnchoringStatus, BlockId, ConfigError, Unlinked, FINALITY_DEPTH,
+};
 
 /// How long to wait for a peer's ancestry proof.
 const PROOF_DEADLINE: Duration = Duration::from_secs(30);
@@ -93,6 +95,11 @@ impl AnchorGate {
 
     pub fn status(&self) -> AnchoringStatus {
         self.lock().status()
+    }
+
+    /// The block of the anchored chain to cross-check (see [`Anchoring::block_to_compare`]).
+    pub fn block_to_compare(&self) -> Option<BlockId> {
+        self.lock().block_to_compare()
     }
 
     /// Ask a peer to prove where `target` comes from, and check the proof. Returns every

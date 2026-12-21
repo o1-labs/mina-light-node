@@ -39,6 +39,8 @@ serde_json = "1"
 
 # Typed errors for the checkpoint and anchor models.
 thiserror = "2"
+# Cross-checking the chain against other nodes' GraphQL (rustls, no OpenSSL).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Global allocator. The recursive-proof verifier (kimchi/pasta) makes large transient
 # allocations per `verify_tip`; glibc malloc retains those pages across its per-thread

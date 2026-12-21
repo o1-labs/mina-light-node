@@ -1,14 +1,19 @@
-//! Prometheus samples the library's models expose, for the server's `/metrics`.
+//! Prometheus metrics. The library's models describe what they expose as [`Metric`]s; the
+//! server reads them at scrape time through a [`SnapshotCollector`] registered in a
+//! `prometheus_client` registry, and [`render`]s that registry for `/metrics`.
 
+mod exposition;
 mod metric_kind;
+mod snapshot_collector;
 
-use std::fmt;
-
+pub use exposition::{render, CONTENT_TYPE};
 pub use metric_kind::MetricKind;
+pub use snapshot_collector::SnapshotCollector;
 
-/// One sample in the Prometheus text format, with its help and type lines.
+/// One sample: a counter or gauge with its help text, read when `/metrics` is scraped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Metric {
+    /// The sample's name as Prometheus stores it. A counter's ends in `_total`.
     pub name: &'static str,
     pub kind: MetricKind,
     pub help: &'static str,
@@ -16,7 +21,12 @@ pub struct Metric {
 }
 
 impl Metric {
+    /// A counter. Its name ends in `_total`, the suffix OpenMetrics gives counter samples.
     pub fn counter(name: &'static str, help: &'static str, value: u64) -> Self {
+        debug_assert!(
+            name.ends_with("_total"),
+            "counter {name} must end in _total"
+        );
         Self {
             name,
             kind: MetricKind::Counter,
@@ -33,20 +43,14 @@ impl Metric {
             value,
         }
     }
-}
 
-impl fmt::Display for Metric {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            name,
-            kind,
-            help,
-            value,
-        } = self;
-        writeln!(
-            f,
-            "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}"
-        )
+    /// The name of the metric family: a counter's name without `_total`, which the
+    /// OpenMetrics encoder adds back to the sample, so the stored name stays `name`.
+    pub fn family_name(&self) -> &'static str {
+        match self.kind {
+            MetricKind::Counter => self.name.strip_suffix("_total").unwrap_or(self.name),
+            MetricKind::Gauge => self.name,
+        }
     }
 }
 
@@ -55,13 +59,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prints_in_the_prometheus_text_format() {
-        let metric = Metric::gauge("mina_light_node_anchor_height", "height of the anchor", 7);
-        assert_eq!(
-            metric.to_string(),
-            "# HELP mina_light_node_anchor_height height of the anchor\n\
-             # TYPE mina_light_node_anchor_height gauge\n\
-             mina_light_node_anchor_height 7\n"
-        );
+    fn a_counter_family_drops_the_total_suffix() {
+        let metric = Metric::counter("mina_light_node_verified_total", "verified blocks", 3);
+        assert_eq!(metric.family_name(), "mina_light_node_verified");
+    }
+
+    #[test]
+    fn a_gauge_family_keeps_its_name() {
+        let metric = Metric::gauge("mina_light_node_peers", "connected peers", 23);
+        assert_eq!(metric.family_name(), "mina_light_node_peers");
+    }
+
+    #[test]
+    #[should_panic(expected = "must end in _total")]
+    fn a_counter_without_the_total_suffix_is_refused() {
+        Metric::counter("mina_light_node_verified", "verified blocks", 3);
     }
 }

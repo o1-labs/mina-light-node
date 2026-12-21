@@ -15,13 +15,13 @@ pub const CHECKPOINT_VAR: &str = "LIGHT_NODE_CHECKPOINT";
 pub const ANCHOR_FILE_VAR: &str = "LIGHT_NODE_ANCHOR_FILE";
 
 /// The value of an environment variable, trimmed. Unset and blank are both `None`.
-fn var(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+pub(crate) fn var(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
     lookup(name)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
 /// Reads the process environment.
-fn process_env(name: &str) -> Option<String> {
+pub(crate) fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }

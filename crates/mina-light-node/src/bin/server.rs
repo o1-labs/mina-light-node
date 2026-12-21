@@ -10,6 +10,8 @@
 //! Endpoints:
 //!   GET  /health, /healthz            — liveness (always 200 while up) + sync freshness
 //!   GET  /ready                       — readiness: 503 until a fresh verified tip exists
+//!   GET  /metrics                     — Prometheus metrics (OpenMetrics text); on
+//!                                       LIGHT_NODE_METRICS_ADDR instead when set
 //!   GET  /tip                         — verified best tip {height, state_hash, epoch_ledger_hash, fresh}
 //!   GET  /account?pubkey=&index=      — trustless balance/nonce (by public key via the
 //!                                       swept index map, or an explicit index hint)
@@ -17,6 +19,7 @@
 //!   POST /submit  {"tx_hex":"…"}      — broadcast a signed user command to gossip
 //!
 //! Env: MINA_NETWORK (devnet|mainnet), LIGHT_NODE_HTTP_ADDR (default 127.0.0.1:8645),
+//!      LIGHT_NODE_METRICS_ADDR (optional: serve /metrics alone there, not on the API),
 //!      MINA_VK_JSON (optional, for networks without an embedded VK),
 //!      LIGHT_NODE_PEERS (optional comma-separated multiaddrs — override the seed peers,
 //!      e.g. to pin a static-peer spoke to a relay fleet; see LIGHT_NODE_STATIC_PEERS).
@@ -49,7 +52,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use mina_light_node::metric::{self, Metric, SnapshotCollector};
+use mina_light_node::metric::{self, Metric, MetricsConfig, SnapshotCollector};
 use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
 use mina_light_node::trust::cross_check::{CrossCheckReport, CrossChecker, LatestReport};
@@ -366,6 +369,7 @@ async fn main() {
         log::info!("anchoring off: set {CHECKPOINT_VAR} or {ANCHOR_FILE_VAR} to adopt only tips linked to a trusted anchor");
     }
     let cross_check = CrossCheckConfig::from_env().unwrap_or_else(|e| exit_on_config_error(e));
+    let metrics_config = MetricsConfig::from_env().unwrap_or_else(|e| exit_on_config_error(e));
     if cross_check.is_some() && anchor.is_none() {
         exit_on_config_error(ConfigError::CrossCheckWithoutAnchoring);
     }
@@ -699,18 +703,25 @@ async fn main() {
         spawn_cross_check(state.clone(), config);
     }
 
-    let app = Router::new()
+    let registry = metrics_registry(&state);
+    let mut app = Router::new()
         .route("/health", get(health))
         .route("/healthz", get(health))
         .route("/ready", get(ready))
         .route("/status", get(status))
-        .route("/metrics", get(metrics))
         .route("/tip", get(tip))
         .route("/account", get(account))
         .route("/mempool", get(mempool))
-        .route("/submit", post(submit))
-        .layer(Extension(metrics_registry(&state)))
-        .with_state(state);
+        .route("/submit", post(submit));
+    match metrics_config.addr {
+        Some(metrics_addr) => serve_metrics(metrics_addr, registry).await,
+        None => {
+            app = app
+                .route("/metrics", get(metrics))
+                .layer(Extension(registry))
+        }
+    }
+    let app = app.with_state(state);
 
     eprintln!("mina-light-node-server on http://{addr} ({network}) — trustless reads + submit");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
@@ -905,6 +916,19 @@ fn metrics_registry(state: &Arc<AppState>) -> Arc<Registry> {
         metric_snapshot(&scraped)
     })));
     Arc::new(registry)
+}
+
+/// Serves `/metrics` alone on `addr`, away from the HTTP API. Binds before returning, so a
+/// bad address stops the node at start-up.
+async fn serve_metrics(addr: SocketAddr, registry: Arc<Registry>) {
+    let app = Router::new()
+        .route("/metrics", get(metrics))
+        .layer(Extension(registry));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("bind LIGHT_NODE_METRICS_ADDR");
+    log::info!("metrics on http://{addr}/metrics, not on the HTTP API");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve metrics") });
 }
 
 /// Prometheus exposition — the integrity monitor scrapes this (alert on tip staleness,

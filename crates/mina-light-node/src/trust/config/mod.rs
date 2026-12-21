@@ -24,13 +24,13 @@ pub const CROSS_CHECK_URLS_VAR: &str = "LIGHT_NODE_CROSS_CHECK_URLS";
 pub const CROSS_CHECK_SECS_VAR: &str = "LIGHT_NODE_CROSS_CHECK_SECS";
 
 /// The value of an environment variable, trimmed. Unset and blank are both `None`.
-fn var(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+pub(crate) fn var(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
     lookup(name)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
 /// Reads the process environment.
-fn process_env(name: &str) -> Option<String> {
+pub(crate) fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }

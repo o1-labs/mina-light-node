@@ -25,6 +25,10 @@
 //! LIGHT_NODE_CHECKPOINT and LIGHT_NODE_ANCHOR_FILE (anchoring), and
 //! LIGHT_NODE_CROSS_CHECK_URLS and LIGHT_NODE_CROSS_CHECK_SECS (cross-checking, which needs
 //! anchoring).
+//!
+//! Relaying for a hidden block producer: LIGHT_NODE_P2P_KEY keeps the peer ID across
+//! restarts and LIGHT_NODE_PRIVATE_PEERS names the producer, which this node then never
+//! names to others. `mina_light_node::relay` documents both.
 
 // jemalloc returns freed memory to the OS far better than glibc malloc, whose per-thread
 // arenas retain the verifier's large transient allocations and ratchet RSS to a high
@@ -45,6 +49,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
 use mina_light_node::trust::cross_check::{CrossCheckReport, CrossChecker, LatestReport};
 use mina_light_node::trust::{
@@ -58,7 +63,7 @@ use mina_p2p_messages::v2::{
 };
 use mina_relay::broadcast::broadcast_tx;
 use mina_relay::mempool::MempoolView;
-use mina_relay::{network_seeds, rpc_net, subscribe_gossip, Multiaddr, PeerId};
+use mina_relay::{network_seeds, rpc_net, subscribe_gossip_with, Multiaddr, PeerId};
 use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
     header_from_gossip_payload, header_from_precomputed, staking_epoch_ledger_hash,
@@ -348,6 +353,13 @@ async fn main() {
                 .transpose()
         })
         .unwrap_or_else(|e| exit_on_config_error(e));
+    let relay = RelayConfig::from_env()
+        .and_then(RelayConfig::into_options)
+        .unwrap_or_else(|e| exit_on_config_error(e));
+    if !relay.private_peers.is_empty() {
+        let count = relay.private_peers.iter().count();
+        log::info!("relaying for {count} private peer(s), which this node never names");
+    }
     if anchor.is_none() {
         log::info!("anchoring off: set {CHECKPOINT_VAR} or {ANCHOR_FILE_VAR} to adopt only tips linked to a trusted anchor");
     }
@@ -595,7 +607,8 @@ async fn main() {
                 let block_tx = block_tx.clone();
                 let msg_state = state.clone();
                 let tick_state = state.clone();
-                subscribe_gossip(
+                subscribe_gossip_with(
+                    relay.clone(),
                     chain_id,
                     peers,
                     listen,

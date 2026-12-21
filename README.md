@@ -157,6 +157,41 @@ anchoring (see above): with the sources set and anchoring off, the node exits wi
 it does not apply with `LIGHT_NODE_BLOCKS_DIR`, and every source can be wrong: it makes a
 disagreement visible, it does not settle it.
 
+### Relay for a hidden block producer
+
+A block producer can stay off the public network and reach it only through relays: it runs
+with `--isolate-network true` and lists each relay with `--peer` and `--direct-peer`. A
+light node can be one of those relays. It passes the producer's gossip to the network and
+the network's gossip to the producer, and it never names the producer to other peers.
+
+| Setting | Variable |
+|---|---|
+| A file holding the node's libp2p key, created on first start, so the peer ID stays the same and the producer can name the node | `LIGHT_NODE_P2P_KEY` |
+| The producer, as a peer ID or a multiaddress ending in `/p2p/<peer ID>`; comma-separated for more than one | `LIGHT_NODE_PRIVATE_PEERS` |
+
+For each private peer the node:
+
+- sends it every gossip message and takes every message from it (an explicit gossip peer,
+  libp2p's name for the daemon's `--direct-peer`);
+- dials it if an address is given, and dials again while it is not connected;
+- never bans it;
+- forwards the RPC streams it opens to a full node (below);
+- keeps it out of the Kademlia routing table, the only place the node takes peers from when
+  it answers a lookup. The node answers no lookups today: Kademlia stays in client mode
+  without a confirmed external address. Keeping the producer out of the table keeps it
+  hidden if that changes.
+
+The light node holds no ledger and no block bodies, so it answers none of the producer's
+RPCs itself: it forwards them. Each RPC stream the producer opens, to bootstrap or catch
+up, is passed on byte for byte to a full node the light node is connected to. The producer
+checks every answer as it would any peer's, and the full node sees the light node, not the
+producer. All of a producer's RPCs go to the same full node while it takes them, so a
+bootstrap sees one chain; when that node refuses a stream or disconnects, another is asked.
+Other peers still cannot open RPC streams to the light node.
+
+A producer can bootstrap and catch up behind a light node alone. Run two relays, so it
+stays on the network while one restarts.
+
 ### Baked `pubkey → index` map
 
 By-public-key needs a `pubkey → leaf-index` map (the sync-ledger RPC indexes by leaf, not

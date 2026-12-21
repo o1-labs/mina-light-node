@@ -143,6 +143,33 @@ It does not make the node safe against an attacker who can forge proofs from the
 with no checkpoint, the first chain it sees is trusted. It stops a forged history from
 replacing one the node already follows.
 
+### Relay for a hidden block producer
+
+A block producer can stay off the public network and reach it only through relays: it runs
+with `--isolate-network true` and lists each relay with `--peer` and `--direct-peer`. A
+light node can be one of those relays. It passes the producer's gossip to the network and
+the network's gossip to the producer, and it never names the producer to other peers.
+
+| Setting | Variable |
+|---|---|
+| A file holding the node's libp2p key, created on first start, so the peer ID stays the same and the producer can name the node | `LIGHT_NODE_P2P_KEY` |
+| The producer, as a peer ID or a multiaddress ending in `/p2p/<peer ID>`; comma-separated for more than one | `LIGHT_NODE_PRIVATE_PEERS` |
+
+For each private peer the node:
+
+- sends it every gossip message and takes every message from it (an explicit gossip peer,
+  libp2p's name for the daemon's `--direct-peer`);
+- dials it if an address is given, and dials again while it is not connected;
+- never bans it;
+- keeps it out of the Kademlia routing table, the only place the node takes peers from when
+  it answers a lookup. The node answers no lookups today: Kademlia stays in client mode
+  without a confirmed external address. Keeping the producer out of the table keeps it
+  hidden if that changes.
+
+The light node answers none of the producer's RPCs, and it holds no ledger, so the
+producer cannot bootstrap or catch up through it. Run at least one full Mina daemon as a
+relay too, and add light nodes as extra gossip paths.
+
 ### Baked `pubkey → index` map
 
 By-public-key needs a `pubkey → leaf-index` map (the sync-ledger RPC indexes by leaf, not

@@ -3,7 +3,16 @@
 //! binary (save to disk) and by `mina-verify-monitor` (verify-before-ingest).
 
 pub mod broadcast;
+pub mod key_file;
+mod key_file_error;
 pub mod mempool;
+mod private_peer;
+mod private_peer_error;
+mod private_peers;
+mod relay_options;
+#[cfg(test)]
+mod relay_tests;
+mod routing;
 mod transport;
 
 use std::ops::ControlFlow;
@@ -12,12 +21,21 @@ use std::time::Duration;
 use libp2p::kad::{self, store::MemoryStore};
 use libp2p::swarm::NetworkBehaviour;
 use libp2p::{
-    futures::StreamExt, gossipsub, multiaddr::Protocol, swarm::SwarmEvent, StreamProtocol,
+    futures::StreamExt, gossipsub, multiaddr::Protocol, swarm::SwarmEvent, StreamProtocol, Swarm,
 };
 use transport::ed25519::{Keypair as EdKeypair, SecretKey};
 
 /// Peer identity + multiaddr (re-exported so consumers name them without a libp2p dep).
 pub use libp2p::{Multiaddr, PeerId};
+
+/// A node's libp2p key, as [`key_file::load_or_create`] returns it.
+pub use libp2p::identity::Keypair;
+
+pub use key_file_error::KeyFileError;
+pub use private_peer::PrivatePeer;
+pub use private_peer_error::PrivatePeerError;
+pub use private_peers::PrivatePeers;
+pub use relay_options::RelayOptions;
 
 /// The Mina libp2p RPC client (`get_best_tip`, `answer_sync_ledger_query`). It lives in
 /// `mina-verify-capture`, which is as proof-systems-agnostic as this crate; re-exported
@@ -168,6 +186,40 @@ pub async fn subscribe_gossip<F, T>(
     listen: Option<Multiaddr>,
     discover: bool,
     deadline: Option<Duration>,
+    on_msg: F,
+    on_tick: T,
+    ban_rx: tokio::sync::mpsc::UnboundedReceiver<PeerId>,
+) where
+    F: FnMut(PeerId, &[u8]) -> ControlFlow<()>,
+    T: FnMut(usize) -> ControlFlow<()>,
+{
+    subscribe_gossip_with(
+        RelayOptions::default(),
+        chain_id,
+        peers,
+        listen,
+        discover,
+        deadline,
+        on_msg,
+        on_tick,
+        ban_rx,
+    )
+    .await
+}
+
+/// [`subscribe_gossip`] with the node's own key and private peers: what a relay for a
+/// hidden block producer runs. Each private peer is an explicit gossip peer, so every
+/// message is passed to it and taken from it. One with an address is dialed, and dialed
+/// again while it is not connected. A private peer is never banned and never enters the
+/// Kademlia routing table, so this node never names it to other peers.
+#[allow(clippy::too_many_arguments)]
+pub async fn subscribe_gossip_with<F, T>(
+    relay: RelayOptions,
+    chain_id: &str,
+    peers: &[&str],
+    listen: Option<Multiaddr>,
+    discover: bool,
+    deadline: Option<Duration>,
     mut on_msg: F,
     mut on_tick: T,
     mut ban_rx: tokio::sync::mpsc::UnboundedReceiver<PeerId>,
@@ -180,7 +232,8 @@ pub async fn subscribe_gossip<F, T>(
         .map(|s| s.parse().expect("valid multiaddr"))
         .collect();
 
-    let local_key: libp2p::identity::Keypair = EdKeypair::from(SecretKey::generate()).into();
+    let RelayOptions { key, private_peers } = relay;
+    let local_key = key.unwrap_or_else(|| EdKeypair::from(SecretKey::generate()).into());
     let local_peer_id = local_key.public().to_peer_id();
     log::info!("local peer id: {local_peer_id}");
 
@@ -199,15 +252,12 @@ pub async fn subscribe_gossip<F, T>(
     // Kademlia, on Mina's `/coda/kad/1.0.0`, seeded from the bootstrap peers — so we
     // discover the wider network instead of sitting on just the 2-3 seeds.
     let kad: kad::Behaviour<MemoryStore> = {
-        let mut cfg = kad::Config::default();
-        cfg.set_protocol_names(vec![KAD_PROTOCOL]);
-        let mut k =
-            kad::Behaviour::with_config(local_peer_id, MemoryStore::new(local_peer_id), cfg);
-        for addr in &peers {
-            if let Some(pid) = peer_id_of(addr) {
-                k.add_address(&pid, addr.clone());
-            }
-        }
+        let mut k = kad::Behaviour::with_config(
+            local_peer_id,
+            MemoryStore::new(local_peer_id),
+            routing::kad_config(&private_peers),
+        );
+        routing::add_seeds(&mut k, &peers, &private_peers);
         k
     };
 
@@ -234,6 +284,10 @@ pub async fn subscribe_gossip<F, T>(
             swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
         }
     }
+    for peer in private_peers.iter() {
+        swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer.id);
+    }
+    dial_private_peers(&mut swarm, &private_peers);
     // Discovery mode: fill the routing table from the seeds, then expand across the DHT.
     // Static-peer mode (`discover == false`) skips this: the node peers ONLY with the
     // configured set (e.g. an exchange hooking up to a trusted relay fleet) — predictable
@@ -287,9 +341,16 @@ pub async fn subscribe_gossip<F, T>(
                         }
                     }
                 }
+                dial_private_peers(&mut swarm, &private_peers);
             }
             maybe_ban = ban_rx.recv() => {
                 if let Some(peer) = maybe_ban {
+                    if private_peers.contains(&peer) {
+                        // A private peer is the operator's own node, which reaches the
+                        // network only through this one: banning it would cut it off.
+                        log::warn!("{peer} relayed an invalid-proof block; not banning (private peer)");
+                        continue;
+                    }
                     // Don't auto-ban in static mode: the configured peers are trusted
                     // infra, so a transient bad block must not evict your own hub.
                     if !discover {
@@ -322,6 +383,12 @@ pub async fn subscribe_gossip<F, T>(
                         let _ = swarm.dial(peer);
                     }
                 }
+                Some(SwarmEvent::Behaviour(NodeBehaviourEvent::Kad(
+                    kad::Event::RoutablePeer { peer, address },
+                ))) => {
+                    // With private peers we fill the routing table ourselves, without them.
+                    routing::admit_routable(&mut swarm.behaviour_mut().kad, &private_peers, peer, address);
+                }
                 Some(SwarmEvent::ConnectionEstablished { peer_id, .. }) => {
                     // Enforce the ban even if something re-dialed a blocklisted peer.
                     if banned.contains(&peer_id) {
@@ -337,6 +404,7 @@ pub async fn subscribe_gossip<F, T>(
                     for addr in &peers {
                         let _ = swarm.dial(addr.clone());
                     }
+                    dial_private_peers(&mut swarm, &private_peers);
                 }
                 Some(SwarmEvent::OutgoingConnectionError { peer_id, error, .. }) => {
                     log::debug!("dial error to {peer_id:?}: {error}");
@@ -344,6 +412,19 @@ pub async fn subscribe_gossip<F, T>(
                 Some(_) => {}
                 None => break,
             }
+        }
+    }
+}
+
+/// Dial the private peers that have an address and are not connected.
+fn dial_private_peers(swarm: &mut Swarm<NodeBehaviour>, private: &PrivatePeers) {
+    for peer in private.iter() {
+        let Some(addr) = &peer.addr else { continue };
+        if swarm.is_connected(&peer.id) {
+            continue;
+        }
+        if let Err(e) = swarm.dial(addr.clone()) {
+            log::debug!("dial private peer {addr}: {e}");
         }
     }
 }

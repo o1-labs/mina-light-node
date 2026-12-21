@@ -3,6 +3,7 @@
 
 pub mod index_map;
 pub mod metric;
+pub mod relay;
 pub mod trust;
 
 use std::time::Duration;

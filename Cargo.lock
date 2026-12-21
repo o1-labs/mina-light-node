@@ -3007,6 +3007,7 @@ version = "0.0.1"
 dependencies = [
  "binprot",
  "blake2",
+ "either",
  "env_logger",
  "hex",
  "libp2p",

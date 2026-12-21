@@ -13,6 +13,7 @@ mod relay_options;
 #[cfg(test)]
 mod relay_tests;
 mod routing;
+mod rpc_forwarding;
 mod transport;
 
 use std::ops::ControlFlow;
@@ -47,11 +48,13 @@ pub use mina_verify_capture::{rpc, rpc_net};
 /// the seeds (eclipse / censorship resistance) — the seeds are only bootstrap nodes.
 const KAD_PROTOCOL: StreamProtocol = StreamProtocol::new("/coda/kad/1.0.0");
 
-/// gossip (blocks + pool diffs) + Kademlia peer discovery, on one swarm.
+/// gossip (blocks + pool diffs) + Kademlia peer discovery + forwarding of private peers'
+/// RPCs, on one swarm.
 #[derive(NetworkBehaviour)]
 struct NodeBehaviour {
     gossipsub: gossipsub::Behaviour,
     kad: kad::Behaviour<MemoryStore>,
+    rpc_forward: rpc_forwarding::RpcForward,
 }
 
 /// The `/p2p/<peer-id>` component of a multiaddr, if present.
@@ -211,7 +214,8 @@ pub async fn subscribe_gossip<F, T>(
 /// hidden block producer runs. Each private peer is an explicit gossip peer, so every
 /// message is passed to it and taken from it. One with an address is dialed, and dialed
 /// again while it is not connected. A private peer is never banned and never enters the
-/// Kademlia routing table, so this node never names it to other peers.
+/// Kademlia routing table, so this node never names it to other peers. The RPC streams a
+/// private peer opens, to catch up or bootstrap, are forwarded to a full node.
 #[allow(clippy::too_many_arguments)]
 pub async fn subscribe_gossip_with<F, T>(
     relay: RelayOptions,
@@ -261,7 +265,11 @@ pub async fn subscribe_gossip_with<F, T>(
         k
     };
 
-    let behaviour = NodeBehaviour { gossipsub, kad };
+    let behaviour = NodeBehaviour {
+        gossipsub,
+        kad,
+        rpc_forward: rpc_forwarding::RpcForward::new(&private_peers),
+    };
 
     // pnet PSK = Blake2b256("/coda/0.0.1/" || chain_id); transport::swarm hashes the
     // bytes we pass with no prefix, so prepend it here.
@@ -388,6 +396,10 @@ pub async fn subscribe_gossip_with<F, T>(
                 ))) => {
                     // With private peers we fill the routing table ourselves, without them.
                     routing::admit_routable(&mut swarm.behaviour_mut().kad, &private_peers, peer, address);
+                }
+                Some(SwarmEvent::Behaviour(NodeBehaviourEvent::RpcForward(pair))) => {
+                    // A private peer's RPC stream and the one opened for it to a full node.
+                    tokio::spawn(rpc_forwarding::pipe(pair));
                 }
                 Some(SwarmEvent::ConnectionEstablished { peer_id, .. }) => {
                     // Enforce the ban even if something re-dialed a blocklisted peer.

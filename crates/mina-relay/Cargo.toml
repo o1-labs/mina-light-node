@@ -22,6 +22,7 @@ mina-p2p-messages = { workspace = true }
 mina-verify-capture = { workspace = true }
 binprot = { workspace = true }
 void = "1"
+either = "1"
 blake2 = { workspace = true }
 hex = { workspace = true }
 pin-project-lite = { workspace = true }

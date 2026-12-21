@@ -161,14 +161,22 @@ For each private peer the node:
   libp2p's name for the daemon's `--direct-peer`);
 - dials it if an address is given, and dials again while it is not connected;
 - never bans it;
+- forwards the RPC streams it opens to a full node (below);
 - keeps it out of the Kademlia routing table, the only place the node takes peers from when
   it answers a lookup. The node answers no lookups today: Kademlia stays in client mode
   without a confirmed external address. Keeping the producer out of the table keeps it
   hidden if that changes.
 
-The light node answers none of the producer's RPCs, and it holds no ledger, so the
-producer cannot bootstrap or catch up through it. Run at least one full Mina daemon as a
-relay too, and add light nodes as extra gossip paths.
+The light node holds no ledger and no block bodies, so it answers none of the producer's
+RPCs itself: it forwards them. Each RPC stream the producer opens, to bootstrap or catch
+up, is passed on byte for byte to a full node the light node is connected to. The producer
+checks every answer as it would any peer's, and the full node sees the light node, not the
+producer. All of a producer's RPCs go to the same full node while it takes them, so a
+bootstrap sees one chain; when that node refuses a stream or disconnects, another is asked.
+Other peers still cannot open RPC streams to the light node.
+
+A producer can bootstrap and catch up behind a light node alone. Run two relays, so it
+stays on the network while one restarts.
 
 ### Baked `pubkey → index` map
 

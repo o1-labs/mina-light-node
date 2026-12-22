@@ -48,7 +48,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
+use mina_light_node::metric::{self, Metric, SnapshotCollector};
 use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
 use mina_light_node::trust::cross_check::{CrossCheckReport, CrossChecker, LatestReport};
@@ -70,6 +71,7 @@ use mina_verify::{
     sync_ledger_queries, verify_account_at_root, BlockHeader, ChainMonitor, Ingest, Verifier,
     VerifierError, LEDGER_DEPTH,
 };
+use prometheus_client::registry::Registry;
 use serde::{Deserialize, Serialize};
 
 /// The latest proof-verified tip and the data derived from it.
@@ -707,6 +709,7 @@ async fn main() {
         .route("/account", get(account))
         .route("/mempool", get(mempool))
         .route("/submit", post(submit))
+        .layer(Extension(metrics_registry(&state)))
         .with_state(state);
 
     eprintln!("mina-light-node-server on http://{addr} ({network}) — trustless reads + submit");
@@ -894,147 +897,140 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
     }))
 }
 
+/// The registry `/metrics` renders: the node's state, read at scrape time.
+fn metrics_registry(state: &Arc<AppState>) -> Arc<Registry> {
+    let mut registry = Registry::default();
+    let scraped = state.clone();
+    registry.register_collector(Box::new(SnapshotCollector::new(move || {
+        metric_snapshot(&scraped)
+    })));
+    Arc::new(registry)
+}
+
 /// Prometheus exposition — the integrity monitor scrapes this (alert on tip staleness,
 /// reorg depth, low density, rejected blocks, etc.).
-async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    use std::fmt::Write;
-    fn m(out: &mut String, name: &str, typ: &str, help: &str, val: u64) {
-        let _ = writeln!(
-            out,
-            "# HELP {name} {help}\n# TYPE {name} {typ}\n{name} {val}"
-        );
-    }
+async fn metrics(Extension(registry): Extension<Arc<Registry>>) -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, metric::CONTENT_TYPE)],
+        metric::render(&registry),
+    )
+}
 
-    let mut s = String::new();
-    m(
-        &mut s,
-        "mina_light_node_up",
-        "gauge",
-        "1 if the node is serving",
-        1,
-    );
-    m(
-        &mut s,
-        "mina_light_node_uptime_seconds",
-        "gauge",
-        "process uptime",
-        state.started.elapsed().as_secs(),
-    );
-    m(
-        &mut s,
-        "mina_light_node_verified_total",
-        "counter",
-        "blocks whose proof verified",
-        state.verified.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_rejected_total",
-        "counter",
-        "blocks rejected (invalid proof)",
-        state.rejected.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_undecodable_total",
-        "counter",
-        "gossiped blocks that could not be decoded",
-        state.undecodable.load(Ordering::Relaxed),
-    );
+/// What `/metrics` shows of the node's state, read at every scrape.
+fn metric_snapshot(state: &AppState) -> Vec<Metric> {
     let cross_check = state.cross_check.get();
-    let trust_metrics = state
+    let trust = state
         .anchor
         .iter()
         .flat_map(|anchor| anchor.status().metrics())
         .chain(cross_check.iter().flat_map(CrossCheckReport::metrics));
-    for metric in trust_metrics {
-        let _ = write!(s, "{metric}");
-    }
-    m(
-        &mut s,
-        "mina_light_node_reorgs_total",
-        "counter",
-        "reorgs adopted",
-        state.reorgs.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_forks_total",
-        "counter",
-        "competing forks seen",
-        state.forks.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_peers",
-        "gauge",
-        "connected peers",
-        state.peer_count.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_banned_total",
-        "counter",
-        "peers banned for relaying invalid-proof blocks",
-        state.banned.load(Ordering::Relaxed),
-    );
-    m(
-        &mut s,
-        "mina_light_node_gossip_restarts_total",
-        "counter",
-        "gossip task restarts after the swarm stream ended",
-        state.gossip_restarts.load(Ordering::Relaxed),
-    );
-
     let last = state.last_verified_unix.load(Ordering::Relaxed);
-    if last != 0 {
-        m(
-            &mut s,
+    let freshness = (last != 0).then(|| {
+        Metric::gauge(
             "mina_light_node_seconds_since_last_verified",
-            "gauge",
             "sync freshness",
             now_unix().saturating_sub(last),
-        );
-    }
-    if let Some(tip) = state.tip.read().unwrap().as_ref() {
-        let cs = &tip.header.protocol_state.body.consensus_state;
-        m(
-            &mut s,
+        )
+    });
+    let tip = state
+        .tip
+        .read()
+        .unwrap()
+        .as_ref()
+        .map(tip_metrics)
+        .unwrap_or_default();
+    block_metrics(state)
+        .into_iter()
+        .chain(trust)
+        .chain(peer_metrics(state))
+        .chain(freshness)
+        .chain(tip)
+        .collect()
+}
+
+/// Liveness and the blocks the verifier took or refused.
+fn block_metrics(state: &AppState) -> [Metric; 5] {
+    [
+        Metric::gauge("mina_light_node_up", "1 if the node is serving", 1),
+        Metric::gauge(
+            "mina_light_node_uptime_seconds",
+            "process uptime",
+            state.started.elapsed().as_secs(),
+        ),
+        Metric::counter(
+            "mina_light_node_verified_total",
+            "blocks whose proof verified",
+            state.verified.load(Ordering::Relaxed),
+        ),
+        Metric::counter(
+            "mina_light_node_rejected_total",
+            "blocks rejected (invalid proof)",
+            state.rejected.load(Ordering::Relaxed),
+        ),
+        Metric::counter(
+            "mina_light_node_undecodable_total",
+            "gossiped blocks that could not be decoded",
+            state.undecodable.load(Ordering::Relaxed),
+        ),
+    ]
+}
+
+/// Fork choice and the peers the node gossips with.
+fn peer_metrics(state: &AppState) -> [Metric; 5] {
+    [
+        Metric::counter(
+            "mina_light_node_reorgs_total",
+            "reorgs adopted",
+            state.reorgs.load(Ordering::Relaxed),
+        ),
+        Metric::counter(
+            "mina_light_node_forks_total",
+            "competing forks seen",
+            state.forks.load(Ordering::Relaxed),
+        ),
+        Metric::gauge(
+            "mina_light_node_peers",
+            "connected peers",
+            state.peer_count.load(Ordering::Relaxed),
+        ),
+        Metric::counter(
+            "mina_light_node_banned_total",
+            "peers banned for relaying invalid-proof blocks",
+            state.banned.load(Ordering::Relaxed),
+        ),
+        Metric::counter(
+            "mina_light_node_gossip_restarts_total",
+            "gossip task restarts after the swarm stream ended",
+            state.gossip_restarts.load(Ordering::Relaxed),
+        ),
+    ]
+}
+
+/// Where the verified best tip is.
+fn tip_metrics(tip: &TipInfo) -> Vec<Metric> {
+    let cs = &tip.header.protocol_state.body.consensus_state;
+    vec![
+        Metric::gauge(
             "mina_light_node_tip_height",
-            "gauge",
             "verified best tip height",
             tip.height as u64,
-        );
-        m(
-            &mut s,
+        ),
+        Metric::gauge(
             "mina_light_node_epoch",
-            "gauge",
             "current epoch",
             cs.epoch_count.as_u32() as u64,
-        );
-        m(
-            &mut s,
+        ),
+        Metric::gauge(
             "mina_light_node_global_slot",
-            "gauge",
             "global slot since genesis",
             cs.global_slot_since_genesis.as_u32() as u64,
-        );
-        m(
-            &mut s,
+        ),
+        Metric::gauge(
             "mina_light_node_min_window_density",
-            "gauge",
             "Ouroboros min-window density",
             cs.min_window_density.as_u32() as u64,
-        );
-    }
-
-    (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "text/plain; version=0.0.4",
-        )],
-        s,
-    )
+        ),
+    ]
 }
 
 #[derive(Deserialize)]

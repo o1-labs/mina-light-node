@@ -87,7 +87,19 @@ root (what peers serve over sync-ledger), so a lying peer is rejected.
 
 With `LIGHT_NODE_METRICS_ADDR` set (an `ip:port`, for example `127.0.0.1:9645`), `/metrics`
 is served there alone and no longer on the API address, so a public API port does not show
-the node's metrics. `/metrics` uses the OpenMetrics text format.
+the node's metrics. `/metrics` uses the OpenMetrics text format. Besides the node's own
+`mina_light_node_*` metrics it shows:
+
+- libp2p's: `libp2p_swarm_*` (connections in and out, dial errors, connection setup time and
+  lifetime), `libp2p_kad_*` (queries, routing updates, inbound requests) and
+  `libp2p_gossipsub_*` (per topic: messages and bytes sent and received, duplicates, mesh
+  peers, mesh churn, IWANTs, heartbeat time);
+- `libp2p_bandwidth_{inbound,outbound}_bytes_total`, the bytes on the node's p2p streams;
+- the standard `process_*` metrics (CPU time, resident memory, threads, open files),
+  `jemalloc_*_bytes` (allocated, active, resident, retained, metadata) and `tokio_*`
+  (workers, live tasks, the depth of the shared queue).
+
+The p2p metrics start again from zero when the gossip task builds a new swarm.
 
 ### Client-side integrity monitor
 

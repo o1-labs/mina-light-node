@@ -55,6 +55,7 @@ fn spawn_relay(
     let relay = RelayOptions {
         key: Some(key),
         private_peers: PrivatePeers::new(vec![producer]),
+        ..Default::default()
     };
     let (ban_tx, ban_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {

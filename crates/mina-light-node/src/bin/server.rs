@@ -52,7 +52,9 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use mina_light_node::metric::{self, Metric, MetricsConfig, SnapshotCollector};
+use mina_light_node::metric::{
+    self, Metric, MetricsConfig, MetricsEndpoint, RuntimeCollector, SnapshotCollector,
+};
 use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
 use mina_light_node::trust::cross_check::{CrossCheckReport, CrossChecker, LatestReport};
@@ -67,7 +69,9 @@ use mina_p2p_messages::v2::{
 };
 use mina_relay::broadcast::broadcast_tx;
 use mina_relay::mempool::MempoolView;
-use mina_relay::{network_seeds, rpc_net, subscribe_gossip_with, Multiaddr, PeerId};
+use mina_relay::{
+    network_seeds, rpc_net, subscribe_gossip_with, Multiaddr, P2pRegistry, PeerId, RelayOptions,
+};
 use mina_verify::mesa::AnswerSyncLedgerQueryV5;
 use mina_verify::{
     header_from_gossip_payload, header_from_precomputed, staking_epoch_ledger_hash,
@@ -358,8 +362,13 @@ async fn main() {
                 .transpose()
         })
         .unwrap_or_else(|e| exit_on_config_error(e));
+    let p2p_metrics = P2pRegistry::default();
     let relay = RelayConfig::from_env()
         .and_then(RelayConfig::into_options)
+        .map(|relay| RelayOptions {
+            p2p_metrics: Some(p2p_metrics.clone()),
+            ..relay
+        })
         .unwrap_or_else(|e| exit_on_config_error(e));
     if !relay.private_peers.is_empty() {
         let count = relay.private_peers.iter().count();
@@ -703,7 +712,7 @@ async fn main() {
         spawn_cross_check(state.clone(), config);
     }
 
-    let registry = metrics_registry(&state);
+    let registry = metrics_endpoint(&state, p2p_metrics);
     let mut app = Router::new()
         .route("/health", get(health))
         .route("/healthz", get(health))
@@ -908,19 +917,27 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
     }))
 }
 
-/// The registry `/metrics` renders: the node's state, read at scrape time.
-fn metrics_registry(state: &Arc<AppState>) -> Arc<Registry> {
+/// What `/metrics` renders: the node's state, the process, the allocator and the tokio
+/// runtime, read at scrape time, and the p2p layer's metrics.
+fn metrics_endpoint(state: &Arc<AppState>, p2p: P2pRegistry) -> Arc<MetricsEndpoint> {
     let mut registry = Registry::default();
     let scraped = state.clone();
     registry.register_collector(Box::new(SnapshotCollector::new(move || {
         metric_snapshot(&scraped)
     })));
-    Arc::new(registry)
+    #[cfg(target_os = "linux")]
+    registry.register_collector(Box::new(metric::ProcessCollector));
+    #[cfg(not(target_env = "msvc"))]
+    registry.register_collector(Box::new(metric::JemallocCollector));
+    registry.register_collector(Box::new(RuntimeCollector::new(
+        tokio::runtime::Handle::current(),
+    )));
+    Arc::new(MetricsEndpoint::new(registry, p2p))
 }
 
 /// Serves `/metrics` alone on `addr`, away from the HTTP API. Binds before returning, so a
 /// bad address stops the node at start-up.
-async fn serve_metrics(addr: SocketAddr, registry: Arc<Registry>) {
+async fn serve_metrics(addr: SocketAddr, registry: Arc<MetricsEndpoint>) {
     let app = Router::new()
         .route("/metrics", get(metrics))
         .layer(Extension(registry));
@@ -933,10 +950,10 @@ async fn serve_metrics(addr: SocketAddr, registry: Arc<Registry>) {
 
 /// Prometheus exposition — the integrity monitor scrapes this (alert on tip staleness,
 /// reorg depth, low density, rejected blocks, etc.).
-async fn metrics(Extension(registry): Extension<Arc<Registry>>) -> impl IntoResponse {
+async fn metrics(Extension(endpoint): Extension<Arc<MetricsEndpoint>>) -> impl IntoResponse {
     (
         [(axum::http::header::CONTENT_TYPE, metric::CONTENT_TYPE)],
-        metric::render(&registry),
+        endpoint.render(),
     )
 }
 

@@ -1,8 +1,8 @@
 //! Prometheus metrics. The library's models describe what they expose as [`Metric`]s; the
 //! server reads them at scrape time through a [`SnapshotCollector`] registered in a
 //! `prometheus_client` registry, with collectors for the process, the allocator and the
-//! tokio runtime, and renders it with the p2p layer's registry through a
-//! [`MetricsEndpoint`].
+//! tokio runtime, and [`VerifyMetrics`] the verifier records as it goes, and renders it
+//! with the p2p layer's registry through a [`MetricsEndpoint`].
 
 mod exposition;
 #[cfg(not(target_env = "msvc"))]
@@ -15,6 +15,7 @@ mod metrics_endpoint;
 mod process_collector;
 mod runtime_collector;
 mod snapshot_collector;
+mod verify_metrics;
 
 pub use exposition::{render, CONTENT_TYPE};
 #[cfg(not(target_env = "msvc"))]
@@ -27,6 +28,7 @@ pub use metrics_endpoint::MetricsEndpoint;
 pub use process_collector::ProcessCollector;
 pub use runtime_collector::RuntimeCollector;
 pub use snapshot_collector::SnapshotCollector;
+pub use verify_metrics::VerifyMetrics;
 
 /// An `ip:port` to serve `/metrics` on, alone, instead of on the HTTP API's address: keeps
 /// the metrics off a public API port.

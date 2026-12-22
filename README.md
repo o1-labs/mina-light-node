@@ -90,6 +90,11 @@ is served there alone and no longer on the API address, so a public API port doe
 the node's metrics. `/metrics` uses the OpenMetrics text format. Besides the node's own
 `mina_light_node_*` metrics it shows:
 
+- how the node verifies: `mina_light_node_verify_seconds` (how long a proof takes to check),
+  `mina_light_node_block_delay_seconds` (how long after its timestamp a block is verified:
+  propagation, queueing and the check together), `mina_light_node_verify_queue_blocks`
+  (blocks waiting) and `mina_light_node_verify_queue_dropped_total` (blocks dropped from a
+  full queue);
 - libp2p's: `libp2p_swarm_*` (connections in and out, dial errors, connection setup time and
   lifetime), `libp2p_kad_*` (queries, routing updates, inbound requests) and
   `libp2p_gossipsub_*` (per topic: messages and bytes sent and received, duplicates, mesh
@@ -100,6 +105,18 @@ the node's metrics. `/metrics` uses the OpenMetrics text format. Besides the nod
   (workers, live tasks, the depth of the shared queue).
 
 The p2p metrics start again from zero when the gossip task builds a new swarm.
+
+The server logs to stderr through `env_logger`: `RUST_LOG` picks what is logged (`info`,
+`mina_relay=debug,info`; only errors when unset). With `LIGHT_NODE_LOG_FORMAT=json` each line
+is a JSON object, for a log collector:
+
+```json
+{"ts":"2026-12-22T00:32:13.123Z","level":"INFO","target":"mina_relay::private_peer_watch","msg":"private-peer-1 connected"}
+```
+
+`text`, the default, keeps `env_logger`'s own lines. A few lines are not the logger's and stay
+plain text in both formats: a configuration error that stops the node, and the start-up line
+with the API's address.
 
 ### Client-side integrity monitor
 

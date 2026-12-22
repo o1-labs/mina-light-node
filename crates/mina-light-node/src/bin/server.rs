@@ -55,6 +55,7 @@ use axum::{Extension, Json, Router};
 use mina_light_node::logging;
 use mina_light_node::metric::{
     self, Metric, MetricsConfig, MetricsEndpoint, RuntimeCollector, SnapshotCollector,
+    VerifyMetrics,
 };
 use mina_light_node::relay::RelayConfig;
 use mina_light_node::trust::config::{ANCHOR_FILE_VAR, CHECKPOINT_VAR};
@@ -464,6 +465,7 @@ async fn main() {
     // verified within a slot. `BLOCK_QUEUE` covers a healthy fork set per slot with margin.
     const BLOCK_QUEUE: usize = 256;
     let (block_tx, block_rx) = mpsc::sync_channel::<(PeerId, Vec<u8>)>(BLOCK_QUEUE);
+    let verify_metrics = VerifyMetrics::default();
     // Reactive verification: the worker asks the gossip loop to disconnect+blocklist a
     // peer once it relays too many invalid-proof blocks. The sender lives behind a holder
     // so the supervised gossip loop can swap in a fresh receiver on each restart while the
@@ -477,6 +479,7 @@ async fn main() {
         let net = network.clone();
         let state = state.clone();
         let ban_holder = ban_holder.clone();
+        let verify_metrics = verify_metrics.clone();
         // The worker is a plain thread; it reaches the runtime for ancestry proofs.
         let rt = tokio::runtime::Handle::current();
         std::thread::spawn(move || {
@@ -498,6 +501,7 @@ async fn main() {
             const BAN_THRESHOLD: u32 = 3;
             let mut strikes: HashMap<PeerId, u32> = HashMap::new();
             while let Ok((src, payload)) = block_rx.recv() {
+                verify_metrics.dequeued();
                 // The header alone: it is all the proof covers, and a body with a zkApp
                 // command is in a layout the message types cannot decode.
                 let header = match header_from_gossip_payload(&payload) {
@@ -509,7 +513,10 @@ async fn main() {
                     }
                 };
                 // Trust gate: only a proof-verified block can become the tip.
-                match verifier.verify_tip(header) {
+                let checking = Instant::now();
+                let verified = verifier.verify_tip(header);
+                verify_metrics.checked(checking.elapsed());
+                match verified {
                     Ok(Some(t)) => {
                         state.verified.fetch_add(1, Ordering::Relaxed);
                         // Second gate, when anchoring is on: the tip must link by hash to
@@ -522,6 +529,8 @@ async fn main() {
                         state
                             .last_verified_unix
                             .store(now_unix(), Ordering::Relaxed);
+                        let stamped = &t.header().protocol_state.body.blockchain_state.timestamp;
+                        verify_metrics.verified(stamped.0 .0.as_u64(), SystemTime::now());
                         let height = t.height();
                         let outcome = monitor.ingest(&t);
                         match &outcome {
@@ -613,6 +622,7 @@ async fn main() {
     {
         let state = state.clone();
         let ban_holder = ban_holder.clone();
+        let verify_metrics = verify_metrics.clone();
         tokio::spawn(async move {
             const RESTART_BACKOFF: Duration = Duration::from_secs(5);
             loop {
@@ -621,6 +631,7 @@ async fn main() {
                 *ban_holder.lock().unwrap() = ban_tx;
                 let listen = listen.clone();
                 let block_tx = block_tx.clone();
+                let verify_metrics = verify_metrics.clone();
                 let msg_state = state.clone();
                 let tick_state = state.clone();
                 subscribe_gossip_with(
@@ -635,9 +646,11 @@ async fn main() {
                             Some(0) if use_gossip_blocks => {
                                 // Non-blocking: never stall the gossip/async runtime on a
                                 // full queue. Drop-newest on backlog — gossip re-delivers.
+                                verify_metrics.queued();
                                 if let Err(mpsc::TrySendError::Full(_)) =
                                     block_tx.try_send((src, payload.to_vec()))
                                 {
+                                    verify_metrics.dropped();
                                     log::warn!("verify queue full ({BLOCK_QUEUE}); dropped a block (gossip will re-deliver)");
                                 }
                             }
@@ -713,7 +726,7 @@ async fn main() {
         spawn_cross_check(state.clone(), config);
     }
 
-    let registry = metrics_endpoint(&state, p2p_metrics);
+    let registry = metrics_endpoint(&state, p2p_metrics, &verify_metrics);
     let mut app = Router::new()
         .route("/health", get(health))
         .route("/healthz", get(health))
@@ -919,9 +932,15 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<StatusRespons
 }
 
 /// What `/metrics` renders: the node's state, the process, the allocator and the tokio
-/// runtime, read at scrape time, and the p2p layer's metrics.
-fn metrics_endpoint(state: &Arc<AppState>, p2p: P2pRegistry) -> Arc<MetricsEndpoint> {
+/// runtime, read at scrape time, what the verifier records as it goes, and the p2p layer's
+/// metrics.
+fn metrics_endpoint(
+    state: &Arc<AppState>,
+    p2p: P2pRegistry,
+    verify: &VerifyMetrics,
+) -> Arc<MetricsEndpoint> {
     let mut registry = Registry::default();
+    verify.register(&mut registry);
     let scraped = state.clone();
     registry.register_collector(Box::new(SnapshotCollector::new(move || {
         metric_snapshot(&scraped)

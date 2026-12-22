@@ -90,6 +90,11 @@ is served there alone and no longer on the API address, so a public API port doe
 the node's metrics. `/metrics` uses the OpenMetrics text format. Besides the node's own
 `mina_light_node_*` metrics it shows:
 
+- how the node verifies: `mina_light_node_verify_seconds` (how long a proof takes to check),
+  `mina_light_node_block_delay_seconds` (how long after its timestamp a block is verified:
+  propagation, queueing and the check together), `mina_light_node_verify_queue_blocks`
+  (blocks waiting) and `mina_light_node_verify_queue_dropped_total` (blocks dropped from a
+  full queue);
 - libp2p's: `libp2p_swarm_*` (connections in and out, dial errors, connection setup time and
   lifetime), `libp2p_kad_*` (queries, routing updates, inbound requests) and
   `libp2p_gossipsub_*` (per topic: messages and bytes sent and received, duplicates, mesh

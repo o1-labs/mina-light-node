@@ -52,6 +52,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use mina_light_node::logging;
 use mina_light_node::metric::{
     self, Metric, MetricsConfig, MetricsEndpoint, RuntimeCollector, SnapshotCollector,
 };
@@ -323,7 +324,15 @@ fn precomputed_block_loop(verifier: &Verifier, state: &Arc<AppState>, dir: &str)
 
 #[tokio::main]
 async fn main() {
-    env_logger::init();
+    let p2p_metrics = P2pRegistry::default();
+    let relay = RelayConfig::from_env()
+        .and_then(RelayConfig::into_options)
+        .map(|relay| RelayOptions {
+            p2p_metrics: Some(p2p_metrics.clone()),
+            ..relay
+        })
+        .unwrap_or_else(|e| exit_on_config_error(e));
+    logging::init(&relay.private_peers);
     let network = std::env::var("MINA_NETWORK").unwrap_or_else(|_| "devnet".into());
     let (chain_id, seed_peers) =
         network_seeds(&network).unwrap_or_else(|| panic!("unknown MINA_NETWORK {network:?}"));
@@ -360,14 +369,6 @@ async fn main() {
             config
                 .map(|config| AnchorGate::open(config, chain_id, peers))
                 .transpose()
-        })
-        .unwrap_or_else(|e| exit_on_config_error(e));
-    let p2p_metrics = P2pRegistry::default();
-    let relay = RelayConfig::from_env()
-        .and_then(RelayConfig::into_options)
-        .map(|relay| RelayOptions {
-            p2p_metrics: Some(p2p_metrics.clone()),
-            ..relay
         })
         .unwrap_or_else(|e| exit_on_config_error(e));
     if !relay.private_peers.is_empty() {

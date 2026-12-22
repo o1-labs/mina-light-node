@@ -10,6 +10,7 @@ use libp2p::swarm::{
 use libp2p::{Multiaddr, PeerId};
 
 use super::{ForwardHandler, HandlerEvent, HeldStream, OpenUpstream, RpcPair, WaitingStream};
+use crate::metrics::{RpcMetrics, StreamOutcome, UpstreamAttempt};
 use crate::PrivatePeers;
 
 /// How many full nodes to ask for one stream before giving up on it.
@@ -29,10 +30,11 @@ pub(crate) struct RpcForward {
     waiting: HashMap<u64, WaitingStream>,
     next_id: u64,
     actions: VecDeque<ToSwarm<RpcPair, OpenUpstream>>,
+    metrics: RpcMetrics,
 }
 
 impl RpcForward {
-    pub(crate) fn new(private: &PrivatePeers) -> Self {
+    pub(crate) fn new(private: &PrivatePeers, metrics: RpcMetrics) -> Self {
         Self {
             private: private.iter().map(|peer| peer.id).collect(),
             upstreams: Vec::new(),
@@ -40,7 +42,26 @@ impl RpcForward {
             waiting: HashMap::new(),
             next_id: 0,
             actions: VecDeque::new(),
+            metrics,
         }
+    }
+
+    /// Shows how many distinct full nodes streams can be forwarded to.
+    fn count_full_nodes(&self) {
+        let mut peers: Vec<PeerId> = self.upstreams.iter().map(|(peer, _)| *peer).collect();
+        peers.sort_unstable();
+        peers.dedup();
+        self.metrics.full_nodes.set(peers.len() as i64);
+    }
+
+    /// No full node took a private peer's stream: it is dropped, and the private peer
+    /// sees its call fail.
+    fn drop_stream(&self, why: &str) {
+        log::warn!("dropped a private peer's RPC stream: {why}");
+        self.metrics
+            .streams
+            .get_or_create(&StreamOutcome::Dropped)
+            .inc();
     }
 
     /// The preferred full node if it is not tried yet, else the oldest connection to one
@@ -59,11 +80,11 @@ impl RpcForward {
     /// peer sees as a failed call, when none is left.
     fn forward(&mut self, id: u64, inbound: HeldStream, mut tried: Vec<PeerId>) {
         if tried.len() >= MAX_TRIES {
-            log::debug!("{MAX_TRIES} full nodes refused a forwarded RPC stream; dropping it");
+            self.drop_stream("the full nodes asked refused it");
             return;
         }
         let Some((peer, connection)) = self.next_upstream(&tried) else {
-            log::debug!("no full node left to take a forwarded RPC stream; dropping it");
+            self.drop_stream("no full node left to ask");
             return;
         };
         tried.push(peer);
@@ -88,6 +109,7 @@ impl RpcForward {
 
     fn connection_closed(&mut self, peer: PeerId, connection: ConnectionId) {
         self.upstreams.retain(|&up| up != (peer, connection));
+        self.count_full_nodes();
         if self.preferred == Some(peer) && !self.upstreams.iter().any(|(p, _)| *p == peer) {
             self.preferred = None;
         }
@@ -138,6 +160,7 @@ impl NetworkBehaviour for RpcForward {
                 ..
             }) if !self.private.contains(&peer_id) => {
                 self.upstreams.push((peer_id, connection_id));
+                self.count_full_nodes();
             }
             FromSwarm::ConnectionClosed(ConnectionClosed {
                 peer_id,
@@ -161,9 +184,20 @@ impl NetworkBehaviour for RpcForward {
                 self.forward(id, inbound, Vec::new());
             }
             HandlerEvent::Upstream(id, to_upstream) => {
+                self.metrics
+                    .upstream_attempts
+                    .get_or_create(&UpstreamAttempt::Opened)
+                    .inc();
                 // Gone if the private peer's stream was dropped meanwhile: then this one
                 // is dropped too, which closes it.
                 if let Some(waiting) = self.waiting.remove(&id) {
+                    if self.preferred != Some(peer) {
+                        log::info!("forwarding private peers' RPC streams to full node {peer}");
+                    }
+                    self.metrics
+                        .streams
+                        .get_or_create(&StreamOutcome::Forwarded)
+                        .inc();
                     self.preferred = Some(peer);
                     self.actions.push_back(ToSwarm::GenerateEvent(RpcPair {
                         from_private: waiting.inbound,
@@ -173,6 +207,10 @@ impl NetworkBehaviour for RpcForward {
                 }
             }
             HandlerEvent::UpstreamFailed(id) => {
+                self.metrics
+                    .upstream_attempts
+                    .get_or_create(&UpstreamAttempt::Refused)
+                    .inc();
                 if self.preferred == Some(peer) {
                     self.preferred = None;
                 }
@@ -201,7 +239,7 @@ mod tests {
     use super::*;
 
     fn forward_with(upstreams: &[PeerId], preferred: Option<PeerId>) -> RpcForward {
-        let mut forward = RpcForward::new(&PrivatePeers::default());
+        let mut forward = RpcForward::new(&PrivatePeers::default(), RpcMetrics::default());
         forward.upstreams = upstreams
             .iter()
             .enumerate()
@@ -258,5 +296,35 @@ mod tests {
         forward.connection_closed(newer, ConnectionId::new_unchecked(2));
         assert_eq!(forward.preferred, None);
         assert_eq!(forward.next_upstream(&[]).map(|(p, _)| p), Some(old));
+    }
+
+    #[test]
+    fn counts_the_full_nodes_once_each() {
+        let [old, newer, _] = peers();
+        let mut forward = forward_with(&[old, newer, newer], None);
+        forward.count_full_nodes();
+        assert_eq!(forward.metrics.full_nodes.get(), 2);
+        forward.connection_closed(newer, ConnectionId::new_unchecked(1));
+        assert_eq!(
+            forward.metrics.full_nodes.get(),
+            2,
+            "it has another connection"
+        );
+        forward.connection_closed(newer, ConnectionId::new_unchecked(2));
+        assert_eq!(forward.metrics.full_nodes.get(), 1);
+    }
+
+    #[test]
+    fn counts_a_refusal() {
+        let [old, _, _] = peers();
+        let mut forward = forward_with(&[old], None);
+        let refused = HandlerEvent::UpstreamFailed(0);
+        forward.on_connection_handler_event(old, ConnectionId::new_unchecked(0), refused);
+        let refusals = forward
+            .metrics
+            .upstream_attempts
+            .get_or_create(&UpstreamAttempt::Refused)
+            .get();
+        assert_eq!(refusals, 1);
     }
 }

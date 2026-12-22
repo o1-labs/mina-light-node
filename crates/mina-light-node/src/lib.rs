@@ -2,6 +2,7 @@
 //! the `mapgen` index-map generator).
 
 pub mod index_map;
+pub mod logging;
 pub mod metric;
 pub mod relay;
 pub mod trust;

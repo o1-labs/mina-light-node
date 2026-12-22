@@ -8,7 +8,9 @@ mod key_file_error;
 pub mod mempool;
 pub mod metrics;
 mod private_peer;
+mod private_peer_alias;
 mod private_peer_error;
+mod private_peer_watch;
 mod private_peers;
 mod relay_options;
 #[cfg(test)]
@@ -36,6 +38,7 @@ pub use libp2p::identity::Keypair;
 pub use key_file_error::KeyFileError;
 pub use metrics::P2pRegistry;
 pub use private_peer::PrivatePeer;
+pub use private_peer_alias::PrivatePeerAlias;
 pub use private_peer_error::PrivatePeerError;
 pub use private_peers::PrivatePeers;
 pub use relay_options::RelayOptions;
@@ -274,10 +277,11 @@ pub async fn subscribe_gossip_with<F, T>(
         k
     };
 
+    let relay_metrics = metrics::RelayMetrics::register(&mut swarm_metrics.registry);
     let behaviour = NodeBehaviour {
         gossipsub,
         kad,
-        rpc_forward: rpc_forwarding::RpcForward::new(&private_peers),
+        rpc_forward: rpc_forwarding::RpcForward::new(&private_peers, relay_metrics.rpc.clone()),
     };
 
     // pnet PSK = Blake2b256("/coda/0.0.1/" || chain_id); transport::swarm hashes the
@@ -342,6 +346,8 @@ pub async fn subscribe_gossip_with<F, T>(
     let mut connected = std::collections::HashSet::new();
     // Peers evicted for relaying invalid-proof blocks — never re-dialed/re-accepted.
     let mut banned: std::collections::HashSet<PeerId> = std::collections::HashSet::new();
+    let mut private_watch =
+        private_peer_watch::PrivatePeerWatch::new(private_peers.clone(), relay_metrics.clone());
 
     loop {
         tokio::select! {
@@ -391,6 +397,7 @@ pub async fn subscribe_gossip_with<F, T>(
                 Some(SwarmEvent::Behaviour(NodeBehaviourEvent::Gossipsub(
                     gossipsub::Event::Message { propagation_source, message, .. },
                 ))) => {
+                    private_watch.message(&message);
                     // Every gossip message (block / snark-pool / tx-pool diff); the
                     // caller discriminates on data[8] (0=block, 1=snark, 2=tx-pool) and
                     // gets `propagation_source` so it can ban a peer that relays junk.
@@ -416,9 +423,10 @@ pub async fn subscribe_gossip_with<F, T>(
                 }
                 Some(SwarmEvent::Behaviour(NodeBehaviourEvent::RpcForward(pair))) => {
                     // A private peer's RPC stream and the one opened for it to a full node.
-                    tokio::spawn(rpc_forwarding::pipe(pair));
+                    tokio::spawn(rpc_forwarding::pipe(pair, relay_metrics.rpc.clone()));
                 }
                 Some(SwarmEvent::ConnectionEstablished { peer_id, .. }) => {
+                    private_watch.connection_established(peer_id);
                     // Enforce the ban even if something re-dialed a blocklisted peer.
                     if banned.contains(&peer_id) {
                         let _ = swarm.disconnect_peer_id(peer_id);
@@ -426,7 +434,8 @@ pub async fn subscribe_gossip_with<F, T>(
                         connected.insert(peer_id);
                     }
                 }
-                Some(SwarmEvent::ConnectionClosed { peer_id, .. }) => {
+                Some(SwarmEvent::ConnectionClosed { peer_id, num_established, .. }) => {
+                    private_watch.connection_closed(peer_id, num_established);
                     connected.remove(&peer_id);
                     // Stay in the gossip mesh: re-dial the seeds when a link drops.
                     log::debug!("conn closed {peer_id}; re-dialing");

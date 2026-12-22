@@ -7,6 +7,7 @@
 //! Only private peers can open RPC streams here. To every other peer the RPC protocol stays
 //! unsupported, as before, so the node is no RPC proxy for the network.
 
+mod counted;
 mod forward_handler;
 mod handler_event;
 mod held_stream;
@@ -25,6 +26,7 @@ pub(crate) use pipe::pipe;
 pub(crate) use rpc_forward::RpcForward;
 pub(crate) use rpc_pair::RpcPair;
 
+use counted::Counted;
 use forward_handler::ForwardHandler;
 use handler_event::HandlerEvent;
 use held_stream::HeldStream;

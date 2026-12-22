@@ -13,7 +13,8 @@ use libp2p::{Multiaddr, PeerId, Swarm};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
-    subscribe_gossip_with, transport, PrivatePeer, PrivatePeers, RelayOptions, CONSENSUS_TOPIC,
+    subscribe_gossip_with, transport, P2pRegistry, PrivatePeer, PrivatePeers, RelayOptions,
+    CONSENSUS_TOPIC,
 };
 
 const CHAIN: &str = "relay-test";
@@ -45,17 +46,18 @@ fn free_port() -> u16 {
 }
 
 /// Start a relay with discovery on, as on a real network, that keeps `producer` private,
-/// on `listen`, under `key`. Peers sent on the returned channel are reported as having
-/// relayed an invalid block.
+/// on `listen`, under `key`, and publishes its metrics to `metrics`. Peers sent on the
+/// returned channel are reported as having relayed an invalid block.
 fn spawn_relay(
     key: transport::Keypair,
     producer: PrivatePeer,
     listen: Multiaddr,
+    metrics: P2pRegistry,
 ) -> UnboundedSender<PeerId> {
     let relay = RelayOptions {
         key: Some(key),
         private_peers: PrivatePeers::new(vec![producer]),
-        ..Default::default()
+        p2p_metrics: Some(metrics),
     };
     let (ban_tx, ban_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -86,6 +88,7 @@ struct Setup {
     relay_id: PeerId,
     relay_addr: Multiaddr,
     ban: UnboundedSender<PeerId>,
+    metrics: P2pRegistry,
 }
 
 async fn connected_relay() -> Setup {
@@ -109,7 +112,8 @@ async fn connected_relay() -> Setup {
         id: producer_id,
         addr: Some(producer_addr),
     };
-    let ban = spawn_relay(relay_key, private, relay_addr.clone());
+    let metrics = P2pRegistry::default();
+    let ban = spawn_relay(relay_key, private, relay_addr.clone(), metrics.clone());
 
     // The producer never dials anyone: the relay has to dial it, as itself.
     let connected = async {
@@ -131,6 +135,7 @@ async fn connected_relay() -> Setup {
         relay_id,
         relay_addr,
         ban,
+        metrics,
     }
 }
 
@@ -151,6 +156,7 @@ async fn relays_gossip_both_ways_for_a_private_peer_it_dials() {
         relay_id,
         relay_addr,
         ban: _ban,
+        ..
     } = connected_relay().await;
     let deadline = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(deadline);
@@ -207,4 +213,40 @@ async fn never_bans_a_private_peer() {
             .is_err(),
         "the relay dropped its private peer after a ban request"
     );
+}
+
+/// The blocks the relay counted as published by its private peer.
+fn blocks_published(metrics: &P2pRegistry) -> f64 {
+    let mut text = String::new();
+    prometheus_client::encoding::text::encode(&mut text, &metrics.read()).unwrap();
+    text.lines()
+        .find(|line| line.starts_with("mina_relay_private_peer_messages_total{kind=\"block\"}"))
+        .and_then(|line| line.rsplit(' ').next()?.parse().ok())
+        .unwrap_or(0.0)
+}
+
+#[tokio::test]
+async fn counts_the_blocks_a_private_peer_publishes() {
+    let Setup {
+        mut producer,
+        metrics,
+        ban: _ban,
+        ..
+    } = connected_relay().await;
+    let topic = IdentTopic::new(CONSENSUS_TOPIC);
+    // A block's tag, 0, is byte 8 of the payload.
+    let block = [[0u8; 8].as_slice(), &[0, 7, 7]].concat();
+    let deadline = tokio::time::sleep(Duration::from_secs(20));
+    tokio::pin!(deadline);
+    let mut publish = tokio::time::interval(Duration::from_millis(300));
+    while blocks_published(&metrics) == 0.0 {
+        tokio::select! {
+            _ = &mut deadline => panic!("the relay never counted the producer's block"),
+            _ = publish.tick() => {
+                // Fails until the producer learns the relay's topics; again next tick.
+                let _ = producer.behaviour_mut().publish(topic.clone(), block.clone());
+            }
+            _ = producer.select_next_some() => {}
+        }
+    }
 }

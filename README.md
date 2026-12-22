@@ -208,6 +208,26 @@ Other peers still cannot open RPC streams to the light node.
 A producer can bootstrap and catch up behind a light node alone. Run two relays, so it
 stays on the network while one restarts.
 
+What the relay does for its private peers is in `/metrics`, under `mina_relay_`. No metric
+is labelled with a private peer's ID.
+
+| Metric | Shows |
+|---|---|
+| `mina_relay_private_peers`, `mina_relay_private_peers_connected` | private peers configured, and connected now |
+| `mina_relay_private_peer_disconnects_total` | times a private peer lost its last connection |
+| `mina_relay_private_peer_messages_total{kind}` | gossip messages private peers published through the node: `block`, `snark_pool`, `transaction_pool`, `other` |
+| `mina_relay_rpc_streams_total{outcome}` | RPC streams private peers opened: `forwarded`, or `dropped` when no full node took them |
+| `mina_relay_rpc_upstream_attempts_total{result}` | full nodes asked to take a stream: `opened` or `refused` |
+| `mina_relay_rpc_full_nodes` | connected full nodes streams can go to |
+| `mina_relay_rpc_open_streams`, `mina_relay_rpc_stream_seconds` | forwarded streams open now, and how long they stay open |
+| `mina_relay_rpc_bytes_total{direction}` | bytes forwarded, `to_full_node` (queries) and `to_private_peer` (answers) |
+
+The logs name a private peer by its place in `LIGHT_NODE_PRIVATE_PEERS`, `private-peer-1` for
+the first, never by its peer ID. That holds for every line, libp2p's included: where a line
+would name a private peer's ID, the alias is written instead. The node logs when a private
+peer connects (info) and loses its last connection (warning), each block it publishes
+(info), which full node takes its RPC streams (info) and each stream it drops (warning).
+
 ### Baked `pubkey → index` map
 
 By-public-key needs a `pubkey → leaf-index` map (the sync-ledger RPC indexes by leaf, not

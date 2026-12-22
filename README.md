@@ -85,6 +85,10 @@ curl -XPOST :8645/submit -d '{"tx_hex":"…"}'   # broadcast a signed user comma
 Every `/account` answer is Merkle-proved against the verified tip's **staking-epoch-ledger**
 root (what peers serve over sync-ledger), so a lying peer is rejected.
 
+With `LIGHT_NODE_METRICS_ADDR` set (an `ip:port`, for example `127.0.0.1:9645`), `/metrics`
+is served there alone and no longer on the API address, so a public API port does not show
+the node's metrics. `/metrics` uses the OpenMetrics text format.
+
 ### Client-side integrity monitor
 
 `/status` + `/metrics` make the node a **trustless system-integrity monitor**: it independently

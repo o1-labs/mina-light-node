@@ -4,11 +4,19 @@
 
 mod exposition;
 mod metric_kind;
+mod metrics_config;
+mod metrics_config_error;
 mod snapshot_collector;
 
 pub use exposition::{render, CONTENT_TYPE};
 pub use metric_kind::MetricKind;
+pub use metrics_config::MetricsConfig;
+pub use metrics_config_error::MetricsConfigError;
 pub use snapshot_collector::SnapshotCollector;
+
+/// An `ip:port` to serve `/metrics` on, alone, instead of on the HTTP API's address: keeps
+/// the metrics off a public API port.
+pub const METRICS_ADDR_VAR: &str = "LIGHT_NODE_METRICS_ADDR";
 
 /// One sample: a counter or gauge with its help text, read when `/metrics` is scraped.
 #[derive(Clone, Debug, PartialEq, Eq)]

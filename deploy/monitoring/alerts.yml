@@ -1,0 +1,86 @@
+# Alerts for a light node, and for a relay that keeps a block producer private.
+# promtool test rules alerts.test.yml checks them.
+groups:
+  - name: mina-light-node
+    rules:
+      - alert: LightNodeDown
+        expr: up{job="mina-light-node"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.node }} does not answer /metrics"
+
+      - alert: LightNodeNotVerifying
+        expr: mina_light_node_seconds_since_last_verified > 600
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.node }} verified no block for {{ $value | humanizeDuration }}"
+          description: A slot is 3 minutes. Ten minutes without a verified block means the node lost the network or stopped verifying.
+
+      - alert: LightNodeFewPeers
+        expr: mina_light_node_peers < 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} has {{ $value }} peers"
+
+      - alert: LightNodeThinMesh
+        expr: libp2p_gossipsub_mesh_peer_counts{hash="coda/consensus-messages/0.0.1"} < 4
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} has {{ $value }} gossip mesh peers for blocks"
+          description: With fewer than 4 mesh peers, blocks reach the node, and leave it, through few paths.
+
+      - alert: LightNodeBlocksLate
+        expr: histogram_quantile(0.9, sum by (node, le) (rate(mina_light_node_block_delay_seconds_bucket[30m]))) > 60
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} verifies blocks {{ $value | humanizeDuration }} after their timestamp (p90)"
+
+      - alert: LightNodeVerifyQueueDropping
+        expr: increase(mina_light_node_verify_queue_dropped_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} dropped blocks from a full verify queue"
+
+      - alert: LightNodeGossipRestarted
+        expr: increase(mina_light_node_gossip_restarts_total[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} restarted its gossip task"
+
+      - alert: LightNodeMemoryHigh
+        expr: process_resident_memory_bytes > 1e9
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} uses {{ $value | humanize1024 }}B of memory"
+          description: A light node uses about 250 MiB, peaking near 500 MiB while it sweeps the epoch ledger.
+
+  - name: mina-relay
+    rules:
+      - alert: RelayPrivatePeerDisconnected
+        expr: mina_relay_private_peers_connected < mina_relay_private_peers
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.node }} has lost a private peer"
+          description: The block producer behind this relay is not connected to it. With a second relay it is still on the network; check that relay too.
+
+      - alert: RelayNoFullNodeForRpc
+        expr: mina_relay_private_peers > 0 and mina_relay_rpc_full_nodes == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.node }} has no full node to forward its private peers' RPCs to"
+          description: The block producer cannot bootstrap or catch up through this relay.
+
+      - alert: RelayRpcStreamsDropped
+        expr: increase(mina_relay_rpc_streams_total{outcome="dropped"}[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.node }} dropped {{ $value }} of its private peers' RPC streams"
+          description: No full node took them. The producer retries elsewhere, but a run of these slows its catch-up.

@@ -118,6 +118,20 @@ is a JSON object, for a log collector:
 plain text in both formats: a configuration error that stops the node, and the start-up line
 with the API's address.
 
+[`deploy/monitoring`](deploy/monitoring) runs Prometheus and Grafana for the nodes on one host:
+list each node's `LIGHT_NODE_METRICS_ADDR` in `targets.yml`, then
+
+```sh
+docker compose -f deploy/monitoring/docker-compose.yml up -d
+```
+
+Grafana, on `127.0.0.1:3000`, opens on the **Mina light node** dashboard: the verified tip and
+how late blocks are verified, what a relay does for its private peers, libp2p and the
+process. `alerts.yml` holds alert rules for a node that stops verifying or loses its peers,
+and for a relay whose private peer is gone, or that has no full node for its RPCs or drops
+them. `promtool test rules deploy/monitoring/alerts.test.yml` tests the main ones.
+Prometheus raises the alerts; sending them on needs an Alertmanager, which is not included.
+
 ### Client-side integrity monitor
 
 `/status` + `/metrics` make the node a **trustless system-integrity monitor**: it independently

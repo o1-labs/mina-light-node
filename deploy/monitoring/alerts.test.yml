@@ -1,0 +1,67 @@
+# promtool test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'mina_light_node_seconds_since_last_verified{node="relay-1"}'
+        values: '30 200 400 650 700 750 30'
+      - series: 'mina_relay_private_peers{node="relay-1"}'
+        values: '1x10'
+      - series: 'mina_relay_private_peers_connected{node="relay-1"}'
+        values: '1 1 0 0 0 1 1 1 1 1 1'
+      - series: 'mina_relay_rpc_full_nodes{node="relay-1"}'
+        values: '3 3 0 0 0 0 0 2 2 2 2'
+      - series: 'mina_relay_private_peers{node="plain"}'
+        values: '0x10'
+      - series: 'mina_relay_rpc_full_nodes{node="plain"}'
+        values: '0x10'
+      - series: 'mina_relay_rpc_streams_total{node="relay-1",outcome="dropped"}'
+        values: '0 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2'
+    alert_rule_test:
+      - alertname: LightNodeNotVerifying
+        eval_time: 3m
+        exp_alerts: []
+      - alertname: LightNodeNotVerifying
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {severity: critical, node: relay-1}
+            exp_annotations:
+              summary: "relay-1 verified no block for 12m 30s"
+              description: A slot is 3 minutes. Ten minutes without a verified block means the node lost the network or stopped verifying.
+      - alertname: RelayPrivatePeerDisconnected
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: RelayPrivatePeerDisconnected
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {severity: critical, node: relay-1}
+            exp_annotations:
+              summary: "relay-1 has lost a private peer"
+              description: The block producer behind this relay is not connected to it. With a second relay it is still on the network; check that relay too.
+      - alertname: RelayPrivatePeerDisconnected
+        eval_time: 6m
+        exp_alerts: []
+      - alertname: RelayNoFullNodeForRpc
+        eval_time: 4m
+        exp_alerts:
+          - exp_labels: {severity: critical, node: relay-1}
+            exp_annotations:
+              summary: "relay-1 has no full node to forward its private peers' RPCs to"
+              description: The block producer cannot bootstrap or catch up through this relay.
+      - alertname: RelayNoFullNodeForRpc
+        eval_time: 8m
+        exp_alerts: []
+      - alertname: RelayRpcStreamsDropped
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {severity: warning, node: relay-1, outcome: dropped}
+            exp_annotations:
+              summary: "relay-1 dropped 2 of its private peers' RPC streams"
+              description: No full node took them. The producer retries elsewhere, but a run of these slows its catch-up.
+      - alertname: RelayRpcStreamsDropped
+        eval_time: 14m
+        exp_alerts: []

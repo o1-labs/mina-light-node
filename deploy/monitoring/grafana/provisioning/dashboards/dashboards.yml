@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: mina-light-node
+    type: file
+    options:
+      path: /etc/grafana/dashboards

@@ -1,0 +1,5 @@
+# The light nodes to scrape: each one's LIGHT_NODE_METRICS_ADDR, or its API address when that
+# is unset. Prometheus rereads this file when it changes. Name each node in `node`.
+- targets: ["127.0.0.1:9645"]
+  labels:
+    node: light-node

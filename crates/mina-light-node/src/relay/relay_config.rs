@@ -46,6 +46,7 @@ impl RelayConfig {
         Ok(RelayOptions {
             key,
             private_peers: self.private_peers,
+            ..Default::default()
         })
     }
 }

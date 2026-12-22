@@ -39,3 +39,7 @@ blake2 = { workspace = true }
 # long-running binaries (server + headless node), not the short-lived mapgen tool.
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true }
+tikv-jemalloc-ctl = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+procfs = { workspace = true }

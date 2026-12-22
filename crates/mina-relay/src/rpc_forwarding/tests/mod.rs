@@ -46,6 +46,7 @@ impl Setup {
                 id: producer.id,
                 addr: Some(producer.addr.clone()),
             }]),
+            ..Default::default()
         };
         let (_ban, ban_rx) = tokio::sync::mpsc::unbounded_channel();
         let relay_listen = listen.clone();

@@ -61,7 +61,7 @@ mod tests {
     fn rendered(snapshot: impl Fn() -> Vec<Metric> + Send + Sync + 'static) -> String {
         let mut registry = Registry::default();
         registry.register_collector(Box::new(SnapshotCollector::new(snapshot)));
-        render(&registry)
+        render(&[&registry])
     }
 
     #[test]
@@ -96,9 +96,9 @@ mod tests {
                 read.load(std::sync::atomic::Ordering::Relaxed),
             )]
         })));
-        assert!(render(&registry).contains("mina_light_node_reorgs_total 1\n"));
+        assert!(render(&[&registry]).contains("mina_light_node_reorgs_total 1\n"));
         count.store(5, std::sync::atomic::Ordering::Relaxed);
-        assert!(render(&registry).contains("mina_light_node_reorgs_total 5\n"));
+        assert!(render(&[&registry]).contains("mina_light_node_reorgs_total 5\n"));
     }
 
     #[test]

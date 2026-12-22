@@ -3,13 +3,16 @@
 // close to upstream rather than trimming its unused public surface.
 #![allow(dead_code, unused_imports)]
 
+use std::sync::Arc;
+
+use libp2p::bandwidth::BandwidthSinks;
 pub use libp2p::identity::{ed25519, Keypair};
 use libp2p::{
     core::upgrade,
     futures::{AsyncRead, AsyncWrite},
     identity, noise, pnet,
     swarm::NetworkBehaviour,
-    tcp, yamux, Multiaddr, Swarm, SwarmBuilder, Transport,
+    tcp, yamux, Multiaddr, Swarm, SwarmBuilder, Transport, TransportExt,
 };
 
 pub use libp2p::futures;
@@ -28,6 +31,22 @@ pub fn swarm<B, I, J>(
     peers: I,
     behaviour: B,
 ) -> Swarm<B>
+where
+    B: NetworkBehaviour,
+    I: IntoIterator<Item = Multiaddr>,
+    J: IntoIterator<Item = Multiaddr>,
+{
+    swarm_with_bandwidth(local_key, chain_id, listen_on, peers, behaviour).0
+}
+
+/// [`swarm`], and the counters of the bytes its streams read and write.
+pub fn swarm_with_bandwidth<B, I, J>(
+    local_key: Keypair,
+    chain_id: &[u8],
+    listen_on: J,
+    peers: I,
+    behaviour: B,
+) -> (Swarm<B>, Arc<BandwidthSinks>)
 where
     B: NetworkBehaviour,
     I: IntoIterator<Item = Multiaddr>,
@@ -156,17 +175,24 @@ where
         CodaYamux(yamux::Config::default())
     };
 
+    let mut bandwidth = None;
     let mut swarm = SwarmBuilder::with_existing_identity(local_key)
         .with_tokio()
         .with_other_transport(|local_key| {
             let pnet = pnet::PnetConfig::new(pnet::PreSharedKey::new(pnet_key));
-            tcp::tokio::Transport::new(tcp::Config::default().nodelay(true))
-                .and_then(move |socket, _| pnet.handshake(socket))
-                .upgrade(upgrade::Version::V1)
-                .authenticate(noise::Config::new(local_key).expect("libp2p-noise static keypair"))
-                .multiplex(yamux)
-                .timeout(std::time::Duration::from_secs(20))
-                .boxed()
+            let (transport, sinks) =
+                tcp::tokio::Transport::new(tcp::Config::default().nodelay(true))
+                    .and_then(move |socket, _| pnet.handshake(socket))
+                    .upgrade(upgrade::Version::V1)
+                    .authenticate(
+                        noise::Config::new(local_key).expect("libp2p-noise static keypair"),
+                    )
+                    .multiplex(yamux)
+                    .timeout(std::time::Duration::from_secs(20))
+                    .boxed()
+                    .with_bandwidth_logging();
+            bandwidth = Some(sinks);
+            transport
         })
         .unwrap()
         .with_dns()
@@ -183,5 +209,6 @@ where
         swarm.dial(peer).unwrap();
     }
 
-    swarm
+    let bandwidth = bandwidth.expect("the transport is built with the swarm");
+    (swarm, bandwidth)
 }

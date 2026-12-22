@@ -52,6 +52,12 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # plateau (~470 MB observed) and tight `--memory` limits OOM-kill the container. jemalloc
 # returns freed memory to the OS aggressively (dirty-decay), holding the plateau far lower.
 tikv-jemallocator = "0.6"
+# jemalloc's own statistics (allocated, resident, retained), for `/metrics`. `stats` builds
+# jemalloc with its statistics on, which they need.
+tikv-jemalloc-ctl = { version = "0.6", features = ["stats"] }
+
+# The process's CPU time, memory, threads and open files from /proc, for `/metrics`.
+procfs = { version = "0.17", default-features = false }
 
 # Required by mina-p2p-messages' dep tree (multihash 0.18 -> yanked core2 0.4.0).
 [patch.crates-io]

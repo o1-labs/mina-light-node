@@ -1,17 +1,31 @@
 //! Prometheus metrics. The library's models describe what they expose as [`Metric`]s; the
 //! server reads them at scrape time through a [`SnapshotCollector`] registered in a
-//! `prometheus_client` registry, and [`render`]s that registry for `/metrics`.
+//! `prometheus_client` registry, with collectors for the process, the allocator and the
+//! tokio runtime, and renders it with the p2p layer's registry through a
+//! [`MetricsEndpoint`].
 
 mod exposition;
+#[cfg(not(target_env = "msvc"))]
+mod jemalloc_collector;
 mod metric_kind;
 mod metrics_config;
 mod metrics_config_error;
+mod metrics_endpoint;
+#[cfg(target_os = "linux")]
+mod process_collector;
+mod runtime_collector;
 mod snapshot_collector;
 
 pub use exposition::{render, CONTENT_TYPE};
+#[cfg(not(target_env = "msvc"))]
+pub use jemalloc_collector::JemallocCollector;
 pub use metric_kind::MetricKind;
 pub use metrics_config::MetricsConfig;
 pub use metrics_config_error::MetricsConfigError;
+pub use metrics_endpoint::MetricsEndpoint;
+#[cfg(target_os = "linux")]
+pub use process_collector::ProcessCollector;
+pub use runtime_collector::RuntimeCollector;
 pub use snapshot_collector::SnapshotCollector;
 
 /// An `ip:port` to serve `/metrics` on, alone, instead of on the HTTP API's address: keeps
@@ -63,8 +77,21 @@ impl Metric {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The sum of a metric's samples in OpenMetrics text, over all its labels.
+    pub(crate) fn sample(text: &str, name: &str) -> Option<f64> {
+        let values: Vec<f64> = text
+            .lines()
+            .filter(|line| {
+                line.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('{'))
+            })
+            .filter_map(|line| line.rsplit(' ').next()?.parse().ok())
+            .collect();
+        (!values.is_empty()).then(|| values.iter().sum())
+    }
 
     #[test]
     fn a_counter_family_drops_the_total_suffix() {

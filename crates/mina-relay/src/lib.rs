@@ -6,6 +6,7 @@ pub mod broadcast;
 pub mod key_file;
 mod key_file_error;
 pub mod mempool;
+pub mod metrics;
 mod private_peer;
 mod private_peer_error;
 mod private_peers;
@@ -20,7 +21,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use libp2p::kad::{self, store::MemoryStore};
-use libp2p::swarm::NetworkBehaviour;
+use libp2p::swarm::{NetworkBehaviour, THandlerErr};
 use libp2p::{
     futures::StreamExt, gossipsub, multiaddr::Protocol, swarm::SwarmEvent, StreamProtocol, Swarm,
 };
@@ -33,6 +34,7 @@ pub use libp2p::{Multiaddr, PeerId};
 pub use libp2p::identity::Keypair;
 
 pub use key_file_error::KeyFileError;
+pub use metrics::P2pRegistry;
 pub use private_peer::PrivatePeer;
 pub use private_peer_error::PrivatePeerError;
 pub use private_peers::PrivatePeers;
@@ -236,19 +238,26 @@ pub async fn subscribe_gossip_with<F, T>(
         .map(|s| s.parse().expect("valid multiaddr"))
         .collect();
 
-    let RelayOptions { key, private_peers } = relay;
+    let RelayOptions {
+        key,
+        private_peers,
+        p2p_metrics,
+    } = relay;
     let local_key = key.unwrap_or_else(|| EdKeypair::from(SecretKey::generate()).into());
     let local_peer_id = local_key.public().to_peer_id();
     log::info!("local peer id: {local_peer_id}");
+    let mut swarm_metrics = metrics::SwarmMetrics::new();
 
     let gossipsub: gossipsub::Behaviour = {
         let cfg = gossipsub::ConfigBuilder::default()
             .max_transmit_size(1024 * 1024 * 32)
             .build()
             .expect("valid gossipsub config");
-        gossipsub::Behaviour::new(
+        gossipsub::Behaviour::new_with_metrics(
             gossipsub::MessageAuthenticity::Signed(local_key.clone()),
             cfg,
+            swarm_metrics.gossipsub_registry(),
+            gossipsub::MetricsConfig::default(),
         )
         .expect("gossipsub behaviour")
     };
@@ -277,13 +286,21 @@ pub async fn subscribe_gossip_with<F, T>(
     if let Some(addr) = &listen {
         log::info!("listening for inbound p2p on {addr}");
     }
-    let mut swarm = transport::swarm(
+    let (mut swarm, bandwidth) = transport::swarm_with_bandwidth(
         local_key,
         pnet_input.as_bytes(),
         listen,
         peers.iter().cloned(),
         behaviour,
     );
+    let metrics::SwarmMetrics {
+        mut registry,
+        libp2p: libp2p_metrics,
+    } = swarm_metrics;
+    registry.register_collector(Box::new(metrics::BandwidthCollector::new(bandwidth)));
+    if let Some(p2p_metrics) = &p2p_metrics {
+        p2p_metrics.replace(registry);
+    }
 
     let topic = gossipsub::IdentTopic::new(CONSENSUS_TOPIC);
     swarm.behaviour_mut().gossipsub.subscribe(&topic).unwrap();
@@ -370,7 +387,7 @@ pub async fn subscribe_gossip_with<F, T>(
                     }
                 }
             }
-            ev = swarm.next() => match ev {
+            ev = next_recorded(&mut swarm, &libp2p_metrics) => match ev {
                 Some(SwarmEvent::Behaviour(NodeBehaviourEvent::Gossipsub(
                     gossipsub::Event::Message { propagation_source, message, .. },
                 ))) => {
@@ -426,6 +443,23 @@ pub async fn subscribe_gossip_with<F, T>(
             }
         }
     }
+}
+
+/// The swarm's next event, once libp2p's metrics have recorded it.
+async fn next_recorded(
+    swarm: &mut Swarm<NodeBehaviour>,
+    metrics: &libp2p::metrics::Metrics,
+) -> Option<SwarmEvent<NodeBehaviourEvent, THandlerErr<NodeBehaviour>>> {
+    use libp2p::metrics::Recorder;
+
+    let event = swarm.next().await?;
+    metrics.record(&event);
+    match &event {
+        SwarmEvent::Behaviour(NodeBehaviourEvent::Gossipsub(event)) => metrics.record(event),
+        SwarmEvent::Behaviour(NodeBehaviourEvent::Kad(event)) => metrics.record(event),
+        _ => {}
+    }
+    Some(event)
 }
 
 /// Dial the private peers that have an address and are not connected.

@@ -31,3 +31,7 @@ env_logger = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 prometheus-client = { workspace = true }
+
+[dev-dependencies]
+# Paused time, for tests of timers.
+tokio = { workspace = true, features = ["test-util"] }

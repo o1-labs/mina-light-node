@@ -106,6 +106,18 @@ the node's metrics. `/metrics` uses the OpenMetrics text format. Besides the nod
 
 The p2p metrics start again from zero when the gossip task builds a new swarm.
 
+The server logs to stderr through `env_logger`: `RUST_LOG` picks what is logged (`info`,
+`mina_relay=debug,info`; only errors when unset). With `LIGHT_NODE_LOG_FORMAT=json` each line
+is a JSON object, for a log collector:
+
+```json
+{"ts":"2026-12-22T00:32:13.123Z","level":"INFO","target":"mina_relay::private_peer_watch","msg":"private-peer-1 connected"}
+```
+
+`text`, the default, keeps `env_logger`'s own lines. A few lines are not the logger's and stay
+plain text in both formats: a configuration error that stops the node, and the start-up line
+with the API's address.
+
 ### Client-side integrity monitor
 
 `/status` + `/metrics` make the node a **trustless system-integrity monitor**: it independently

@@ -52,7 +52,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use mina_light_node::logging;
+use mina_light_node::logging::{self, LogConfig};
 use mina_light_node::metric::{
     self, Metric, MetricsConfig, MetricsEndpoint, RuntimeCollector, SnapshotCollector,
     VerifyMetrics,
@@ -333,7 +333,8 @@ async fn main() {
             ..relay
         })
         .unwrap_or_else(|e| exit_on_config_error(e));
-    logging::init(&relay.private_peers);
+    let log_config = LogConfig::from_env().unwrap_or_else(|e| exit_on_config_error(e));
+    logging::init(&relay.private_peers, log_config);
     let network = std::env::var("MINA_NETWORK").unwrap_or_else(|_| "devnet".into());
     let (chain_id, seed_peers) =
         network_seeds(&network).unwrap_or_else(|| panic!("unknown MINA_NETWORK {network:?}"));

@@ -13,6 +13,7 @@ mod handler_event;
 mod held_stream;
 mod open_upstream;
 mod pipe;
+mod repolled;
 mod rpc_forward;
 mod rpc_pair;
 mod waiting_stream;
@@ -31,6 +32,7 @@ use forward_handler::ForwardHandler;
 use handler_event::HandlerEvent;
 use held_stream::HeldStream;
 use open_upstream::OpenUpstream;
+use repolled::repolled;
 use waiting_stream::WaitingStream;
 
 /// Mina's RPC protocol: one stream per call, async-rpc framing inside.

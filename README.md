@@ -225,6 +225,9 @@ Other peers still cannot open RPC streams to the light node.
 A producer can bootstrap and catch up behind a light node alone. Run two relays, so it
 stays on the network while one restarts.
 
+[`deploy/hidden-producer`](deploy/hidden-producer) runs all of it with docker compose: a
+producer on a network with no route out, behind two relays.
+
 What the relay does for its private peers is in `/metrics`, under `mina_relay_`. No metric
 is labelled with a private peer's ID.
 

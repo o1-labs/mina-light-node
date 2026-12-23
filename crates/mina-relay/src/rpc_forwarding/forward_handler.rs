@@ -64,8 +64,10 @@ impl ConnectionHandler for ForwardHandler {
         SubstreamProtocol::new(upgrade, ())
     }
 
+    /// A private peer's connection is never idle. Gossip does not keep it open: an explicit
+    /// peer is not in the mesh, and gossipsub counts only connections to the mesh as in use.
     fn connection_keep_alive(&self) -> KeepAlive {
-        if Arc::strong_count(&self.held) > 1 || !self.to_open.is_empty() {
+        if self.accept_inbound || Arc::strong_count(&self.held) > 1 || !self.to_open.is_empty() {
             KeepAlive::Yes
         } else {
             KeepAlive::No
@@ -120,8 +122,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn never_idle_with_a_private_peer() {
+        assert!(ForwardHandler::new(true).connection_keep_alive().is_yes());
+    }
+
+    #[test]
     fn idle_until_asked_to_open_a_stream() {
-        let mut handler = ForwardHandler::new(true);
+        let mut handler = ForwardHandler::new(false);
         assert!(!handler.connection_keep_alive().is_yes());
         handler.on_behaviour_event(OpenUpstream(0));
         assert!(handler.connection_keep_alive().is_yes());
@@ -129,7 +136,7 @@ mod tests {
 
     #[test]
     fn keeps_the_connection_while_a_stream_it_handed_up_lives() {
-        let handler = ForwardHandler::new(true);
+        let handler = ForwardHandler::new(false);
         let share = Arc::clone(&handler.held);
         assert!(handler.connection_keep_alive().is_yes());
         drop(share);

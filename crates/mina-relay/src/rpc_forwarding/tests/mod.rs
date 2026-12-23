@@ -1,6 +1,7 @@
 //! Forwarding end to end on localhost: a producer kept private by a relay (the real relay
 //! loop) opens RPC streams to it, and full nodes connected to the relay answer them.
 
+mod idle_connections;
 mod peer_event;
 mod stream_peer;
 mod stream_peer_handler;

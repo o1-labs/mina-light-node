@@ -1,0 +1,106 @@
+# A block producer with no way to or from the outside, behind two light node relays.
+#
+#   ./setup.sh && docker compose up -d
+#
+#                 inside (no route out)          outside
+#   producer ─┬─ relay-1 ─────────────────────── Mina network
+#             └─ relay-2 ─────────────────────── Mina network
+#
+# The producer is on `inside` alone: an internal Docker network, with no route out, no
+# gateway on the host and no published ports. The relays are on both networks. They pass on
+# the producer's gossip, and forward its RPCs to full nodes, so it can bootstrap and catch up.
+#
+# setup.sh makes the libp2p keys and writes the peer IDs to .env. See README.md.
+name: hidden-producer
+
+x-relay: &relay
+  image: ${LIGHT_NODE_IMAGE:?run ./setup.sh first}
+  environment:
+    LIGHT_NODE_P2P_KEY: /keys/p2p.key
+    LIGHT_NODE_PRIVATE_PEERS: /ip4/172.31.250.20/tcp/8302/p2p/${PRODUCER_PEER_ID:?run ./setup.sh first}
+  user: ${RUN_AS:?run ./setup.sh first}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: unless-stopped
+
+services:
+  relay-1:
+    <<: *relay
+    volumes: ["./keys/relay-1:/keys"]
+    # The HTTP API, on this host only: /ready and /metrics show how the relay is doing.
+    ports: ["127.0.0.1:8645:8645"]
+    networks:
+      inside: { ipv4_address: 172.31.250.11 }
+      outside:
+
+  relay-2:
+    <<: *relay
+    volumes: ["./keys/relay-2:/keys"]
+    ports: ["127.0.0.1:8646:8645"]
+    networks:
+      inside: { ipv4_address: 172.31.250.12 }
+      outside:
+
+  producer:
+    image: ${MINA_DAEMON_IMAGE:?run ./setup.sh first}
+    environment:
+      MINA_PRIVKEY_PASS: ${MINA_PRIVKEY_PASS?set it in .env}
+      MINA_LIBP2P_PASS: ${MINA_LIBP2P_PASS:?run ./setup.sh first}
+    # --isolate-network: connect to the relays and to nobody else. The relays go by IP, since
+    #   the daemon trusts no peer given by DNS name in this mode.
+    # --direct-peer: send the relays all gossip, not only while they are in the gossip mesh.
+    # --external-ip, --peer-list-url: without them the daemon asks the internet for its own
+    #   address and for the network's seed list.
+    command: >-
+      daemon
+      --block-producer-key /keys/wallet
+      --libp2p-keypair /keys/libp2p
+      --isolate-network true
+      --peer /ip4/172.31.250.11/tcp/8302/p2p/${RELAY_1_PEER_ID:?run ./setup.sh first}
+      --peer /ip4/172.31.250.12/tcp/8302/p2p/${RELAY_2_PEER_ID:?run ./setup.sh first}
+      --direct-peer /ip4/172.31.250.11/tcp/8302/p2p/${RELAY_1_PEER_ID}
+      --direct-peer /ip4/172.31.250.12/tcp/8302/p2p/${RELAY_2_PEER_ID}
+      --external-ip 172.31.250.20
+      --peer-list-url http://172.31.250.30:8080/peers.txt
+    volumes:
+      - ./keys/producer:/keys:ro
+      - producer:/root/.mina-config
+    networks:
+      inside: { ipv4_address: 172.31.250.20 }
+    depends_on: [relay-1, relay-2, peer-list]
+    stop_grace_period: 1m
+    restart: unless-stopped
+
+  # The producer's seed list: the two relays. The network's own list is on the internet.
+  peer-list:
+    image: busybox:1.37
+    command: httpd -f -p 8080 -h /www
+    configs: [{ source: peers, target: /www/peers.txt }]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    networks:
+      inside: { ipv4_address: 172.31.250.30 }
+    restart: unless-stopped
+
+configs:
+  peers:
+    content: |
+      /ip4/172.31.250.11/tcp/8302/p2p/${RELAY_1_PEER_ID}
+      /ip4/172.31.250.12/tcp/8302/p2p/${RELAY_2_PEER_ID}
+
+networks:
+  inside:
+    internal: true
+    driver_opts:
+      # Docker 28 or newer: leaves the host itself out of the network too.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config: [{ subnet: 172.31.250.0/24 }]
+  outside:
+
+volumes:
+  producer:

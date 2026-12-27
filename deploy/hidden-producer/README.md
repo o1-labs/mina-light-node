@@ -72,6 +72,36 @@ curl -s http://127.0.0.1:8645/metrics | grep -E 'private_peers_connected|rpc_ful
 
 The second relay is on port 8646. Both APIs listen on this host only.
 
+## Report uptime to the Delegation Program
+
+The Mina Foundation Delegation Program scores a producer by the reports its daemon posts to
+the program's server. The hidden producer has no way to reach that server, so by default it
+reports nothing.
+
+To let the reports out, uncomment this line in `.env` (add it if your `.env` is older):
+
+```sh
+COMPOSE_FILE=docker-compose.yml:docker-compose.uptime.yml
+```
+
+and run `docker compose up -d` again. This restarts the producer with
+[`docker-compose.uptime.yml`](docker-compose.uptime.yml) added:
+
+- `uptime-proxy`, a [Caddy](https://caddyserver.com) reverse proxy, on both networks. It
+  passes the reports, and only those, to `uptime-backend.minaprotocol.com` over HTTPS;
+- the daemon's uptime flags, with the proxy as the URL. The producer key signs the reports.
+
+Once synced, the daemon sends a report every five slots (7.5 minutes). When there is work to
+prove, it makes a SNARK proof for the report, which takes some CPU each time. It logs each
+report the server accepted:
+
+```sh
+docker compose logs producer | grep 'Sent block with'
+```
+
+The program's server records the address a report comes from. It sees the proxy's, so with
+relays on machines of their own, run the proxy on one of those, never next to the producer.
+
 ## What it does not do
 
 - **It hides where the producer is, not who it is.** Blocks carry the producer's public key,

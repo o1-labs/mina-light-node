@@ -1,0 +1,53 @@
+# Lets the hidden producer report its uptime to the Mina Foundation Delegation Program.
+#
+# To use it, set COMPOSE_FILE in .env, as .env.example shows, and run `docker compose up -d`.
+#
+#   producer ── HTTP, inside ── uptime-proxy ── HTTPS ── uptime-backend.minaprotocol.com
+#
+# The daemon posts its reports straight to a URL, and has no setting for a proxy. So its URL is
+# the proxy, which passes on this one request, to this one address, and refuses all others.
+services:
+  producer:
+    environment:
+      # The image's entrypoint adds EXTRA_FLAGS to the daemon's command.
+      EXTRA_FLAGS: >-
+        --uptime-url http://172.31.250.40:8080/v1/submit
+        --uptime-submitter-key /keys/wallet
+      UPTIME_PRIVKEY_PASS: ${MINA_PRIVKEY_PASS?set it in .env}
+    depends_on: [uptime-proxy]
+
+  uptime-proxy:
+    image: caddy:2.11.9-alpine
+    configs: [{ source: uptime-proxy, target: /etc/caddy/Caddyfile }]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    networks:
+      inside: { ipv4_address: 172.31.250.40 }
+      outside:
+    restart: unless-stopped
+
+configs:
+  uptime-proxy:
+    # The backend records X-Forwarded-For as the sender's address, and Caddy would put the
+    # producer's there.
+    content: |
+      {
+        admin off
+        persist_config off
+      }
+      http://:8080 {
+        @report {
+          method POST
+          path /v1/submit
+        }
+        handle @report {
+          reverse_proxy https://uptime-backend.minaprotocol.com {
+            header_up Host {http.reverse_proxy.upstream.host}
+            header_up -X-Forwarded-*
+            header_up -Via
+          }
+        }
+        respond 403
+      }

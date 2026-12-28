@@ -40,7 +40,7 @@ async fn listen_addr(node: &mut Swarm<Gossip>) -> Multiaddr {
     }
 }
 
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     socket.local_addr().unwrap().port()
 }

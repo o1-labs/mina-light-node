@@ -31,6 +31,7 @@ env_logger = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 prometheus-client = { workspace = true }
+backon = { workspace = true }
 
 [dev-dependencies]
 # Paused time, for tests of timers.

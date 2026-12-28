@@ -31,7 +31,7 @@ use crate::CONSENSUS_TOPIC;
 pub fn encode_tx_pool_diff(cmds: Vec<MinaBaseUserCommandStableV2>, nonce: i32) -> Vec<u8> {
     let msg = GossipNetMessageV2::TransactionPoolDiff {
         message: NetworkPoolTransactionPoolDiffVersionedStableV2(cmds.into_iter().collect()),
-        nonce: Number(nonce),
+        nonce: Number(nonce.into()),
     };
     let mut bytes = vec![0u8; 8];
     msg.binprot_write(&mut bytes)

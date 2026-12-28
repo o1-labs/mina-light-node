@@ -14,15 +14,15 @@ mina-relay = { path = "crates/mina-relay" }
 # Verifier — the trust gate. The Mesa line of MinaProtocol/mina-verify: proof-systems
 # ab84160 (kimchi 0.6.0, what post-Mesa blocks need) and the post-Mesa devnet/mainnet
 # verification keys. The num-bigint patches come transitively from its workspace.
-mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "beff4bf3c85814accb27838b69b9c0692e6e7521" }
+mina-verify = { git = "https://github.com/MinaProtocol/mina-verify", rev = "f343e2a3d80bf9deee6d57fb7f0ae0d4a0ad746b" }
 # The p2p RPC client mina-relay re-exports. Same repo and rev as mina-verify; it depends
 # on libp2p and the message types only.
-mina-verify-capture = { git = "https://github.com/MinaProtocol/mina-verify", rev = "beff4bf3c85814accb27838b69b9c0692e6e7521" }
+mina-verify-capture = { git = "https://github.com/MinaProtocol/mina-verify", rev = "f343e2a3d80bf9deee6d57fb7f0ae0d4a0ad746b" }
 
 # Message types (proof-systems-agnostic subset used by mina-relay) — must be the same
 # mina-rust rev mina-verify builds on, so the graph unifies on one mina-p2p-messages.
-mina-p2p-messages = { git = "https://github.com/dkijania/mina-rust", rev = "49cc4ea3ab5de120c8fbac7fc50a5bbfc5589f8a" }
-binprot = { git = "https://github.com/openmina/binprot-rs", rev = "400b52c" }
+mina-p2p-messages = { git = "https://github.com/minanode/mina-rust", rev = "ce8cea1ff857cf02ed6d134d8bba4ed65234d7ae" }
+binprot = { git = "https://github.com/minanode/mina-rust", rev = "ce8cea1ff857cf02ed6d134d8bba4ed65234d7ae" }
 libp2p = { git = "https://github.com/o1-labs/rust-libp2p", rev = "e88cec09bd2554f4cc79ff90f200e4c864adf495", default-features = false }
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }

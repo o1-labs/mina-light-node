@@ -503,8 +503,7 @@ async fn main() {
             let mut strikes: HashMap<PeerId, u32> = HashMap::new();
             while let Ok((src, payload)) = block_rx.recv() {
                 verify_metrics.dequeued();
-                // The header alone: it is all the proof covers, and a body with a zkApp
-                // command is in a layout the message types cannot decode.
+                // The header alone: it is all the proof covers.
                 let header = match header_from_gossip_payload(&payload) {
                     Ok(h) => h,
                     Err(e) => {

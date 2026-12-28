@@ -46,9 +46,7 @@ Works on post-Mesa devnet and mainnet:
 - Fetching the best tip over RPC (`fetch_best_tip`)
 
 A block is verified from its header, both from gossip and from the best-tip RPC. The
-header is all the proof covers, and `mina-p2p-messages` still has the pre-Mesa zkApp
-layout (8 state elements, where Mesa has 32), so the body of a block with a zkApp command
-cannot be decoded. The node never reads block bodies.
+header is all the proof covers. The node never reads block bodies.
 
 `POST /submit` has not been tried on a post-Mesa network.
 

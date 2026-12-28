@@ -20,6 +20,7 @@ use mina_p2p_messages::v2::{
 };
 
 use crate::mempool::{command_id, tx_pool_diff_from_gossip};
+use crate::seeds::SeedDialer;
 use crate::transport::ed25519::{Keypair as EdKeypair, SecretKey};
 use crate::CONSENSUS_TOPIC;
 
@@ -88,7 +89,7 @@ pub async fn broadcast_tx(
         local_key,
         pnet_input.as_bytes(),
         Vec::<Multiaddr>::new(),
-        peer_addrs.iter().cloned(),
+        [],
         behaviour,
     );
     let topic = gossipsub::IdentTopic::new(CONSENSUS_TOPIC);
@@ -105,6 +106,7 @@ pub async fn broadcast_tx(
     }
 
     let run = async {
+        let mut seed_dialer = SeedDialer::for_only_peers(&peer_addrs);
         let mut published = false;
         let mut echoes = 0usize;
         let mut publish_tick = tokio::time::interval(Duration::from_millis(500));
@@ -118,6 +120,7 @@ pub async fn broadcast_tx(
             }
             tokio::select! {
                 _ = publish_tick.tick() => {
+                    seed_dialer.dial_due(&mut swarm);
                     if !published {
                         // Gossipsub publish fails with InsufficientPeers until the mesh
                         // (or fanout) forms; retry until it takes.
@@ -139,10 +142,14 @@ pub async fn broadcast_tx(
                             }
                         }
                     }
-                    Some(SwarmEvent::ConnectionClosed { .. }) => {
-                        for addr in &peer_addrs {
-                            let _ = swarm.dial(addr.clone());
-                        }
+                    Some(SwarmEvent::ConnectionEstablished { peer_id, connection_id, .. }) => {
+                        seed_dialer.connected(peer_id, connection_id);
+                    }
+                    Some(SwarmEvent::ConnectionClosed { peer_id, num_established, .. }) => {
+                        seed_dialer.disconnected(peer_id, num_established);
+                    }
+                    Some(SwarmEvent::OutgoingConnectionError { connection_id, .. }) => {
+                        seed_dialer.dial_failed(connection_id);
                     }
                     _ => {}
                 }

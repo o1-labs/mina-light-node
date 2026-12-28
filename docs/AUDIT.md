@@ -17,7 +17,7 @@ absence of tests (first tests added in this PR).
 | S2 verify-worker panic is silent — node runs but verifies nothing | medium | **FIXED** (server: fail loud) |
 | S3 `.parse().expect()` panics on bad peer multiaddr | low | open, mitigated by test |
 | S4 `dial()/listen_on().unwrap()` panic on setup error | low | open |
-| S5 re-dial-all seeds on every disconnect | low | open |
+| S5 re-dial-all seeds on every disconnect | medium | **FIXED** (`seeds`: growing waits) |
 | S6 full-traffic hex logging at `debug` | informational | acceptable |
 | Tests | — | **0 → 9 added here** |
 
@@ -56,9 +56,12 @@ become user-supplied.
 A dial/listen setup error panics at startup; triggered only by the constant seeds
 today (actual connection failures surface as events, not setup errors).
 
-### S5 — Re-dial-all on every connection close. OPEN (low)
-On `ConnectionClosed` the loop re-dials *all* seeds; under churn this can produce
-redundant dials. Harmless at the current seed count.
+### S5 — Re-dial-all on every connection close. FIXED (medium)
+On `ConnectionClosed` the loop re-dialed *all* seeds, connected ones too. A seed with no
+room for more peers takes a connection and soon closes it, so each close caused the next:
+on mainnet a node made over 100 seed connections a minute and never settled.
+*Fix:* `SeedDialer` dials a seed only while it is not connected, and waits longer after
+each refusal, up to 5 to 10 minutes.
 
 ### S6 — Full-traffic hex logging at `debug`. OPEN (informational)
 `transport.rs` hex-encodes every read/write at `log::debug!`. High volume/CPU at

@@ -17,6 +17,7 @@ mod relay_options;
 mod relay_tests;
 mod routing;
 mod rpc_forwarding;
+mod seeds;
 mod transport;
 
 use std::ops::ControlFlow;
@@ -290,13 +291,8 @@ pub async fn subscribe_gossip_with<F, T>(
     if let Some(addr) = &listen {
         log::info!("listening for inbound p2p on {addr}");
     }
-    let (mut swarm, bandwidth) = transport::swarm_with_bandwidth(
-        local_key,
-        pnet_input.as_bytes(),
-        listen,
-        peers.iter().cloned(),
-        behaviour,
-    );
+    let (mut swarm, bandwidth) =
+        transport::swarm_with_bandwidth(local_key, pnet_input.as_bytes(), listen, [], behaviour);
     let metrics::SwarmMetrics {
         mut registry,
         libp2p: libp2p_metrics,
@@ -316,6 +312,11 @@ pub async fn subscribe_gossip_with<F, T>(
     for peer in private_peers.iter() {
         swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer.id);
     }
+    let mut seed_dialer = if discover {
+        seeds::SeedDialer::new(&peers)
+    } else {
+        seeds::SeedDialer::for_only_peers(&peers)
+    };
     dial_private_peers(&mut swarm, &private_peers);
     // Discovery mode: fill the routing table from the seeds, then expand across the DHT.
     // Static-peer mode (`discover == false`) skips this: the node peers ONLY with the
@@ -340,8 +341,7 @@ pub async fn subscribe_gossip_with<F, T>(
     };
     tokio::pin!(sleep);
     let mut tick = tokio::time::interval(Duration::from_secs(2));
-    // 30s cadence: DHT probe for new peers (discovery mode) or a re-dial of the fixed
-    // peer set (static mode).
+    // 30s cadence: DHT probe for new peers (discovery mode).
     let mut discover_tick = tokio::time::interval(Duration::from_secs(30));
     let mut connected = std::collections::HashSet::new();
     // Peers evicted for relaying invalid-proof blocks — never re-dialed/re-accepted.
@@ -355,6 +355,7 @@ pub async fn subscribe_gossip_with<F, T>(
             _ = tick.tick() => {
                 // periodic wake — emit a heartbeat (with the live peer count) / cancel while idle.
                 if let ControlFlow::Break(()) = on_tick(connected.len()) { break; }
+                seed_dialer.dial_due(&mut swarm);
             }
             _ = discover_tick.tick() => {
                 if discover {
@@ -362,15 +363,6 @@ pub async fn subscribe_gossip_with<F, T>(
                     // network and surfaces fresh routing entries we then dial).
                     log::info!("peers connected: {} (kad discovery)", connected.len());
                     let _ = swarm.behaviour_mut().kad.get_closest_peers(PeerId::random());
-                } else {
-                    // Static mode: no discovery to lean on, so persistently re-dial the
-                    // fixed peer set — a peer that was down at disconnect (or never came
-                    // up) is retried every tick, not just once on ConnectionClosed.
-                    for addr in &peers {
-                        if peer_id_of(addr).is_none_or(|pid| !connected.contains(&pid)) {
-                            let _ = swarm.dial(addr.clone());
-                        }
-                    }
                 }
                 dial_private_peers(&mut swarm, &private_peers);
             }
@@ -425,7 +417,8 @@ pub async fn subscribe_gossip_with<F, T>(
                     // A private peer's RPC stream and the one opened for it to a full node.
                     tokio::spawn(rpc_forwarding::pipe(pair, relay_metrics.rpc.clone()));
                 }
-                Some(SwarmEvent::ConnectionEstablished { peer_id, .. }) => {
+                Some(SwarmEvent::ConnectionEstablished { peer_id, connection_id, .. }) => {
+                    seed_dialer.connected(peer_id, connection_id);
                     private_watch.connection_established(peer_id);
                     // Enforce the ban even if something re-dialed a blocklisted peer.
                     if banned.contains(&peer_id) {
@@ -437,15 +430,13 @@ pub async fn subscribe_gossip_with<F, T>(
                 Some(SwarmEvent::ConnectionClosed { peer_id, num_established, .. }) => {
                     private_watch.connection_closed(peer_id, num_established);
                     connected.remove(&peer_id);
-                    // Stay in the gossip mesh: re-dial the seeds when a link drops.
-                    log::debug!("conn closed {peer_id}; re-dialing");
-                    for addr in &peers {
-                        let _ = swarm.dial(addr.clone());
-                    }
+                    log::debug!("conn closed {peer_id}");
+                    seed_dialer.disconnected(peer_id, num_established);
                     dial_private_peers(&mut swarm, &private_peers);
                 }
-                Some(SwarmEvent::OutgoingConnectionError { peer_id, error, .. }) => {
+                Some(SwarmEvent::OutgoingConnectionError { peer_id, connection_id, error }) => {
                     log::debug!("dial error to {peer_id:?}: {error}");
+                    seed_dialer.dial_failed(connection_id);
                 }
                 Some(_) => {}
                 None => break,
